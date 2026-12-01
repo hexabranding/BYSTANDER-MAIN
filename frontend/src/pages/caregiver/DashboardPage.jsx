@@ -18,7 +18,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { useDocumentTitle } from '@/hooks/useUi'
-import { formatCurrency, formatDate, relativeTime } from '@/utils/format'
+import { formatCurrency, formatDate, formatShortId, relativeTime } from '@/utils/format'
 import { formatDuration } from '@/utils/duration'
 import { PLATFORM_COMMISSION } from '@/utils/constants'
 import { cn } from '@/utils/cn'
@@ -740,7 +740,9 @@ export function DashboardPage() {
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[11px] font-bold uppercase tracking-wide text-primary-700">{job.id}</span>
+                          <span className="text-[11px] font-bold uppercase tracking-wide text-primary-700" title={job.id}>
+                            {job.displayId || job.shortId || formatShortId(job.id)}
+                          </span>
                           {job.isUrgent ? (
                             <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-red-600 via-orange-500 to-amber-500 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-white shadow-xs">
                               <span className="relative flex h-1.5 w-1.5">

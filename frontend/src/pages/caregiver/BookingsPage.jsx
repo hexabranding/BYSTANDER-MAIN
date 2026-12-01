@@ -7,7 +7,7 @@ import { useData } from '@/context/DataContext'
 import { useDocumentTitle } from '@/hooks/useUi'
 import { usePagination } from '@/hooks/usePagination'
 import { getCustomerById } from '@/data/bookings'
-import { formatCurrency, formatDate, formatDateTime, formatTime } from '@/utils/format'
+import { formatCurrency, formatDate, formatDateTime, formatShortId, formatTime } from '@/utils/format'
 import { formatDuration } from '@/utils/duration'
 import { Button } from '@/components/common/Button'
 import { Card } from '@/components/common/Card'
@@ -237,13 +237,14 @@ export function BookingsPage() {
       render: (row) => (
         <button
           type="button"
+          title={row.id}
           onClick={(e) => {
             e.stopPropagation()
             setSelected(row)
           }}
           className="font-display text-xs font-bold uppercase tracking-wide text-primary-700 hover:underline"
         >
-          {row.id}
+          {row.shortId || formatShortId(row.id)}
         </button>
       ),
     },
@@ -424,7 +425,7 @@ export function BookingsPage() {
       <Modal
         open={Boolean(selected)}
         onClose={() => setSelected(null)}
-        title={selected ? `Booking ${selected.id}` : ''}
+        title={selected ? `Booking ${selected.shortId || formatShortId(selected.id)}` : ''}
         subtitle={selected ? `${selected.service} · Ref ${selected.ref}` : ''}
         size="lg"
         footer={

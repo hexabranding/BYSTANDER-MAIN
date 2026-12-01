@@ -1392,3 +1392,98 @@ test('Step 7 - 16: Real database concurrency integration tests on ephemeral Mong
     await replSet.stop();
   }
 });
+
+// -----------------------------------------------------------------------------
+// Test 17: Direct Caretaker Request After 1-Hour Broadcast Expiry
+// -----------------------------------------------------------------------------
+test('Step 7 - 17: requestDirectCaregiver assigns chosen caretaker on expired broadcast and clears broadcastExpiresAt', async () => {
+  mongoose.connection.client = {
+    topology: { description: { type: 'ReplicaSetWithPrimary' } },
+  };
+
+  const customerId = new mongoose.Types.ObjectId().toString();
+  const caregiverProfileId = new mongoose.Types.ObjectId().toString();
+  const caregiverUserId = new mongoose.Types.ObjectId().toString();
+  const bookingId = new mongoose.Types.ObjectId().toString();
+
+  const originalStartSession = mongoose.startSession;
+  const originalFindById = Booking.findById;
+  const originalCaregiverFindById = CaregiverProfile.findById;
+  const originalBookingFindOne = Booking.findOne;
+  const originalUserFindById = User.findById;
+
+  try {
+    mongoose.startSession = async () => ({
+      withTransaction: async (cb) => cb(),
+      endSession: async () => {},
+    });
+
+    const mockBooking = {
+      _id: bookingId,
+      customer: customerId,
+      caregiver: null,
+      caregiverUser: null,
+      serviceName: 'Bedside Care',
+      bookingType: 'hourly',
+      totalHours: 4,
+      days: 1,
+      hourlyRate: 250,
+      totalAmount: 1000,
+      status: 'expired',
+      broadcastExpiresAt: new Date(Date.now() - 3600000),
+      startDateTime: new Date(Date.now() + 86400000),
+      endDateTime: new Date(Date.now() + 86400000 + 4 * 3600000),
+      declinedByCaregivers: [caregiverUserId],
+      save: async function () {
+        return this;
+      },
+      populate: async function () {
+        return this;
+      },
+    };
+
+    Booking.findById = () => ({
+      session: async () => mockBooking,
+    });
+
+    CaregiverProfile.findById = () => ({
+      populate: () => ({
+        session: async () => ({
+          _id: caregiverProfileId,
+          verificationStatus: 'verified',
+          hourlyRate: 300,
+          user: { _id: caregiverUserId, fullName: 'Nurse Priya', status: 'active' },
+        }),
+      }),
+    });
+
+    Booking.findOne = () => ({
+      session: async () => null,
+    });
+
+    User.findById = () => ({
+      select: () => ({
+        lean: async () => ({ fullName: 'Test Customer' }),
+      }),
+    });
+
+    const updated = await bookingService.requestDirectCaregiver(
+      { _id: customerId, role: 'customer' },
+      bookingId,
+      caregiverProfileId,
+    );
+
+    assert.equal(updated.status, 'pending');
+    assert.equal(updated.broadcastExpiresAt, null);
+    assert.equal(String(updated.caregiver), caregiverProfileId);
+    assert.equal(String(updated.caregiverUser), caregiverUserId);
+    assert.deepEqual(updated.declinedByCaregivers, []);
+  } finally {
+    delete mongoose.connection.client;
+    mongoose.startSession = originalStartSession;
+    Booking.findById = originalFindById;
+    CaregiverProfile.findById = originalCaregiverFindById;
+    Booking.findOne = originalBookingFindOne;
+    User.findById = originalUserFindById;
+  }
+});

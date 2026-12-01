@@ -438,6 +438,7 @@ export const adaptBooking = (raw) => {
   if (!raw || typeof raw !== 'object') return raw
 
   const id = String(raw._id || raw.id || '')
+  const shortId = isMongoObjectId(id) ? `BK-${id.slice(-6).toUpperCase()}` : id
   const ref =
     raw.bookingReference ||
     raw.ref ||
@@ -546,6 +547,7 @@ export const adaptBooking = (raw) => {
   return {
     ...raw,
     id,
+    shortId,
     _id: raw._id ? String(raw._id) : (isMongoObjectId(id) ? id : undefined),
     ref,
     bookingReference: ref,
@@ -840,6 +842,7 @@ export const adaptSosIncident = (raw) => {
     attemptedAt: rawDispatch.attemptedAt || null,
     contactName: rawDispatch.contactName || null,
     contactRelation: rawDispatch.contactRelation || null,
+    contactPhone: rawDispatch.contactPhone || null,
     notes: rawDispatch.notes || 'External emergency telephony/SMS dispatch is not configured.',
   }
 
@@ -861,13 +864,30 @@ export const adaptSosIncident = (raw) => {
       })
     : []
 
+  const rawCustomer = raw.customer && typeof raw.customer === 'object' ? raw.customer : null
+  const rawCaregiverUser = raw.caregiverUser && typeof raw.caregiverUser === 'object' ? raw.caregiverUser : null
+  const rawRaisedBy = raw.raisedBy && typeof raw.raisedBy === 'object' ? raw.raisedBy : null
+  const rawBooking = raw.booking && typeof raw.booking === 'object' ? raw.booking : null
+  const rawBookingLoc = rawBooking?.location || {}
+  const rawPatient = rawBooking?.patientDetails || {}
+
+  const fullAddress = [
+    rawBookingLoc.addressLine,
+    rawBookingLoc.area,
+    rawBookingLoc.city,
+    rawBookingLoc.district,
+    rawBookingLoc.pincode,
+  ]
+    .filter(Boolean)
+    .join(', ')
+
   return {
     id,
     _id: id,
     incidentNumber,
     ref: incidentNumber,
-    bookingId: String(raw.booking?._id || raw.booking || ''),
-    serviceName: raw.booking?.serviceName || 'Care Engagement',
+    bookingId: String(rawBooking?._id || raw.booking || ''),
+    serviceName: rawBooking?.serviceName || 'Care Engagement',
     priority: raw.priority || 'Critical',
     status: raw.status || 'Open',
     summary: raw.summary || '',
@@ -877,8 +897,45 @@ export const adaptSosIncident = (raw) => {
     timeline,
     reportedAt: raw.createdAt || new Date().toISOString(),
     customer: raw.customer,
-    caregiver: raw.caregiverUser?.fullName || (raw.caregiver && typeof raw.caregiver === 'object' ? raw.caregiver.name : 'Assigned Caregiver'),
-    raisedBy: raw.raisedBy?.fullName || raw.raisedByRole || 'User',
+    customerDetails: {
+      name: rawCustomer?.fullName || rawCustomer?.name || 'Customer',
+      phone: rawCustomer?.phone || null,
+      email: rawCustomer?.email || null,
+    },
+    caregiver: rawCaregiverUser?.fullName || (raw.caregiver && typeof raw.caregiver === 'object' ? raw.caregiver.name : 'Assigned Caregiver'),
+    caregiverDetails: rawCaregiverUser
+      ? {
+          name: rawCaregiverUser.fullName || 'Assigned Caregiver',
+          phone: rawCaregiverUser.phone || null,
+          email: rawCaregiverUser.email || null,
+        }
+      : null,
+    raisedBy: rawRaisedBy?.fullName || raw.raisedByRole || 'User',
+    raisedByDetails: {
+      name: rawRaisedBy?.fullName || (raw.raisedByRole === 'caregiver' ? 'Caretaker' : 'Customer'),
+      phone: rawRaisedBy?.phone || rawCustomer?.phone || null,
+      email: rawRaisedBy?.email || rawCustomer?.email || null,
+      role: raw.raisedByRole || rawRaisedBy?.role || 'customer',
+    },
+    bookingDetails: rawBooking
+      ? {
+          id: String(rawBooking._id || ''),
+          ref: `BK-${String(rawBooking._id || '').slice(-6).toUpperCase()}`,
+          serviceName: rawBooking.serviceName || 'Care Engagement',
+          status: rawBooking.status || null,
+          bookingType: rawBooking.bookingType || 'hourly',
+          days: rawBooking.days || 1,
+          startDateTime: rawBooking.startDateTime || null,
+          endDateTime: rawBooking.endDateTime || null,
+          careSetting: rawBookingLoc.careSetting || null,
+          fullAddress: fullAddress || null,
+          patientName: rawPatient.name || null,
+          patientAge: rawPatient.age ?? null,
+          patientRelation: rawPatient.relation || null,
+          patientGender: rawPatient.gender || null,
+          patientNotes: rawPatient.specialNotes || rawPatient.notes || null,
+        }
+      : null,
     userType: raw.raisedByRole
       ? raw.raisedByRole.charAt(0).toUpperCase() + raw.raisedByRole.slice(1)
       : raw.userType || 'Customer',
@@ -1679,6 +1736,7 @@ export const adaptBookingToJob = (raw, currentUserId) => {
   return {
     ...b,
     id,
+    shortId: b.shortId || (isMongoObjectId(id) ? `BK-${id.slice(-6).toUpperCase()}` : id),
     displayId,
     bookingId: id,
     service: b.service || b.serviceName || 'Bedside Care',

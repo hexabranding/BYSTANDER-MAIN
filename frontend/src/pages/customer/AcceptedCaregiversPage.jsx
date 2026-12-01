@@ -33,6 +33,7 @@ import { EmptyState, CardSkeleton } from '@/components/common/States'
 import { ConfirmationDialog } from '@/components/common/ConfirmationDialog'
 import { CaregiverReviewsModal } from '@/components/caregiver/CaregiverReviewsModal'
 import { CaregiverProfileModal } from '@/components/caregiver/CaregiverProfileModal'
+import { DirectCaregiverPicker } from '@/components/caregiver/DirectCaregiverPicker'
 import { bookingService } from '@/services/bookingService'
 
 export function AcceptedCaregiversPage() {
@@ -80,6 +81,28 @@ export function AcceptedCaregiversPage() {
         b.applicants.length > 0
     )
   }, [bookings])
+
+  // Filter bookings where 1-hour broadcast elapsed with 0 applicants (so customer can pick any caretaker directly)
+  const expiredUnaccepted = useMemo(() => {
+    return (bookings || []).filter(
+      (b) =>
+        ['pending', 'expired'].includes(b.status?.toLowerCase()) &&
+        !b.caregiverId &&
+        (!Array.isArray(b.applicants) || b.applicants.length === 0) &&
+        (b.status?.toLowerCase() === 'expired' ||
+          b.isBroadcastExpired ||
+          (b.broadcastExpiresAt && new Date(b.broadcastExpiresAt).getTime() <= Date.now()))
+    )
+  }, [bookings])
+
+  const [selectedExpiredId, setSelectedExpiredId] = useState('')
+  const targetExpiredBooking = useMemo(() => {
+    if (!expiredUnaccepted.length) return null
+    return (
+      expiredUnaccepted.find((b) => String(b.id || b._id) === String(selectedExpiredId)) ||
+      expiredUnaccepted[0]
+    )
+  }, [expiredUnaccepted, selectedExpiredId])
 
   // Flatten all applicant offers with their parent booking context
   const allApplicantOffers = useMemo(() => {
@@ -402,7 +425,7 @@ export function AcceptedCaregiversPage() {
             )
           })}
         </div>
-      ) : (
+      ) : expiredUnaccepted.length > 0 ? null : (
         <Card>
           <EmptyState
             icon={Users}
@@ -421,6 +444,42 @@ export function AcceptedCaregiversPage() {
           />
         </Card>
       )}
+
+      {!loading && expiredUnaccepted.length > 0 && targetExpiredBooking ? (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong>1-Hour Broadcast Elapsed:</strong> {expiredUnaccepted.length} booking request
+              {expiredUnaccepted.length > 1 ? 's' : ''} received no acceptance within 1 hour. Pick any verified caretaker below to send your request directly.
+            </span>
+            {expiredUnaccepted.length > 1 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {expiredUnaccepted.map((b) => {
+                  const bId = String(b.id || b._id)
+                  const isActive = String(targetExpiredBooking.id || targetExpiredBooking._id) === bId
+                  return (
+                    <Button
+                      key={bId}
+                      size="xs"
+                      variant={isActive ? 'primary' : 'outline'}
+                      onClick={() => setSelectedExpiredId(bId)}
+                    >
+                      {b.ref || `CM-${bId.slice(-6).toUpperCase()}`} · {b.serviceName || b.service}
+                    </Button>
+                  )
+                })}
+              </div>
+            ) : null}
+          </div>
+          <DirectCaregiverPicker
+            booking={targetExpiredBooking}
+            onRequestSent={() => {
+              loadBookings(false)
+              navigate(`/customer/bookings/${targetExpiredBooking.id || targetExpiredBooking._id}`)
+            }}
+          />
+        </div>
+      ) : null}
 
       {/* In-Page Caretaker Profile & Reviews Modal */}
       <CaregiverProfileModal

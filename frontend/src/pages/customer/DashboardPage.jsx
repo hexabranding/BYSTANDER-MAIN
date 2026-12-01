@@ -132,6 +132,18 @@ export function DashboardPage() {
     )
   }, [myBookings])
 
+  const expiredUnacceptedRequests = useMemo(() => {
+    return myBookings.filter(
+      (b) =>
+        ['Pending', 'Expired'].includes(b.status) &&
+        !b.caregiverId &&
+        (!Array.isArray(b.applicants) || b.applicants.length === 0) &&
+        (b.status === 'Expired' ||
+          b.isBroadcastExpired ||
+          (b.broadcastExpiresAt && new Date(b.broadcastExpiresAt).getTime() <= Date.now()))
+    )
+  }, [myBookings])
+
   const totalApplicantsCount = useMemo(() => {
     return pendingRequestsWithApplicants.reduce((sum, b) => sum + (b.applicants?.length || 0), 0)
   }, [pendingRequestsWithApplicants])
@@ -245,6 +257,41 @@ export function DashboardPage() {
                 iconRight={ArrowRight}
               >
                 Review & Choose Caretaker
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {expiredUnacceptedRequests.length > 0 ? (
+        <div className="relative overflow-hidden rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-50/90 via-white to-amber-50/50 p-5 shadow-sm">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3.5">
+              <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-amber-100 text-amber-700 shadow-xs">
+                <Clock className="h-6 w-6" />
+              </span>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-display text-base font-bold text-ink">
+                    1-Hour Window Elapsed — Choose Any Caretaker Directly
+                  </h3>
+                  <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900">
+                    {expiredUnacceptedRequests.length} Request{expiredUnacceptedRequests.length > 1 ? 's' : ''}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-muted leading-relaxed max-w-2xl">
+                  No caretaker accepted within 1 hour. Browse the full verified caretakers list and send your request directly to the caretaker you prefer.
+                </p>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                to={`/customer/bookings/${expiredUnacceptedRequests[0].id}`}
+                variant="primary"
+                size="sm"
+                iconRight={ArrowRight}
+              >
+                Pick Caretaker & Send Request
               </Button>
             </div>
           </div>

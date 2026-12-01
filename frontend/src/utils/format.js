@@ -100,6 +100,16 @@ export function bookingRef() {
   return `CM-${n}`
 }
 
+export function formatShortId(id, { prefix = 'BK', ref = '' } = {}) {
+  const cleanId = String(id || '').trim()
+  if (/^[0-9a-fA-F]{24}$/.test(cleanId)) {
+    return `${prefix}-${cleanId.slice(-6).toUpperCase()}`
+  }
+  if (cleanId) return cleanId
+  if (ref) return String(ref)
+  return '—'
+}
+
 export function toCSV(rows) {
   if (!rows?.length) return ''
   const headers = Object.keys(rows[0])

@@ -89,13 +89,13 @@ const sosIncidentSchema = new mongoose.Schema(
     caregiver: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'CaregiverProfile',
-      required: [true, 'Caregiver profile reference is required'],
+      default: null,
       index: true,
     },
     caregiverUser: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
-      required: [true, 'Caregiver user account reference is required'],
+      default: null,
       index: true,
     },
     priority: {
@@ -187,6 +187,11 @@ const sosIncidentSchema = new mongoose.Schema(
         default: null,
       },
       contactRelation: {
+        type: String,
+        trim: true,
+        default: null,
+      },
+      contactPhone: {
         type: String,
         trim: true,
         default: null,

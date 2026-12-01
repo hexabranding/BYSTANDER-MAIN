@@ -20,7 +20,7 @@ import {
 import { useDebouncedValue, useDocumentTitle } from '@/hooks/useUi'
 import { usePagination } from '@/hooks/usePagination'
 import { BOOKING_STATUSES } from '@/utils/constants'
-import { downloadText, formatCurrency, formatDate, toCSV } from '@/utils/format'
+import { downloadText, formatCurrency, formatDate, formatShortId, toCSV } from '@/utils/format'
 import { durationBasis, formatDuration } from '@/utils/duration'
 import { cn } from '@/utils/cn'
 import { PageHeader } from '@/components/common/PageHeader'
@@ -105,7 +105,7 @@ export function BookingsPage() {
         const matchesRange = !cutoff || (b.date && b.date >= cutoff)
         const matchesSearch =
           !q ||
-          `${b.id} ${b.ref} ${b.service} ${customerName} ${caregiverName}`.toLowerCase().includes(q)
+          `${b.id} ${b.shortId || formatShortId(b.id)} ${b.ref} ${b.service} ${customerName} ${caregiverName}`.toLowerCase().includes(q)
         return matchesStatus && matchesRange && matchesSearch
       })
       .map((b) => ({
@@ -176,7 +176,7 @@ export function BookingsPage() {
     } else {
       try {
         await bookingService.cancelBooking(selected.id, action.reason)
-        toast.success(`Booking ${selected.id} cancelled`, { description: action.reason })
+        toast.success(`Booking ${selected.shortId || formatShortId(selected.id)} cancelled`, { description: action.reason })
         await fetchBookings()
       } catch (err) {
         toast.error('Cancellation failed', {
@@ -188,7 +188,7 @@ export function BookingsPage() {
 
   const flagBooking = () => {
     if (!selected) return
-    toast.info(`Booking ${selected.id} flagged for review`, {
+    toast.info(`Booking ${selected.shortId || formatShortId(selected.id)} flagged for review`, {
       description: 'Added to the operations review queue with a note for the trust & safety desk.',
     })
   }
@@ -205,8 +205,8 @@ export function BookingsPage() {
               ? 'border-l-warning-400 bg-warning-50/60'
               : 'border-l-transparent'
         return (
-          <div className={cn('-my-3.5 -ml-4 flex flex-col justify-center border-l-4 py-3.5 pl-3 pr-2', tint)}>
-            <p className="font-display text-sm font-bold text-ink">{b.id}</p>
+          <div className={cn('-my-3.5 -ml-4 flex flex-col justify-center border-l-4 py-3.5 pl-3 pr-2', tint)} title={b.id}>
+            <p className="font-display text-sm font-bold text-ink">{b.shortId || formatShortId(b.id)}</p>
             <p className="text-xs text-faint">{b.ref}</p>
           </div>
         )
@@ -372,7 +372,7 @@ export function BookingsPage() {
       <Modal
         open={Boolean(selected)}
         onClose={() => setViewingId(null)}
-        title={selected ? `${selected.id} · ${selected.service}` : 'Booking'}
+        title={selected ? `${selected.shortId || formatShortId(selected.id)} · ${selected.service}` : 'Booking'}
         subtitle={
           selected
             ? `${formatDate(selected.date, { long: true })} · ${selected.startTime} · ${formatDuration(selected.hours, { short: true })} · ${selected.careType}`

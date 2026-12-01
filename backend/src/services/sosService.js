@@ -2,6 +2,44 @@ import mongoose from 'mongoose';
 import { SosIncident, Booking, CustomerProfile, User } from '../models/index.js';
 import { generateIncidentNumber } from '../models/SosIncident.js';
 import { safeDispatchNotification } from './notificationService.js';
+import { getIO } from '../socket.js';
+
+const SOS_POPULATE_FIELDS = [
+  { path: 'raisedBy', select: 'fullName email phone role' },
+  { path: 'customer', select: 'fullName email phone' },
+  { path: 'caregiverUser', select: 'fullName email phone' },
+  { path: 'assignedTo', select: 'fullName email' },
+  {
+    path: 'booking',
+    select: 'serviceName status bookingType days startDateTime endDateTime location patientDetails',
+  },
+  { path: 'timeline.by', select: 'fullName role' },
+];
+
+const emitSosEvent = (incident, action = 'updated') => {
+  try {
+    const io = getIO();
+    if (!io || !incident) return;
+
+    const payload = {
+      action,
+      incidentId: String(incident._id || ''),
+      incidentNumber: incident.incidentNumber,
+      status: incident.status,
+      priority: incident.priority,
+      bookingId: String(incident.booking?._id || incident.booking || ''),
+    };
+
+    const customerId = incident.customer?._id?.toString() || incident.customer?.toString();
+    const caregiverUserId = incident.caregiverUser?._id?.toString() || incident.caregiverUser?.toString();
+
+    io.to('role:admin').emit('sos:updated', payload);
+    if (customerId) io.to(`user:${customerId}`).emit('sos:updated', payload);
+    if (caregiverUserId) io.to(`user:${caregiverUserId}`).emit('sos:updated', payload);
+  } catch {
+    // Non-blocking socket notification
+  }
+};
 
 /**
  * Raise a high-priority SOS emergency incident for an authorized booking engagement.
@@ -35,9 +73,9 @@ export const raiseSos = async (user, sosData) => {
     throw err;
   }
 
-  // 3. Object-level participant authorization check
-  const isCustomer = booking.customer.toString() === user._id.toString();
-  const isCaregiver = booking.caregiverUser.toString() === user._id.toString();
+  // 3. Object-level participant authorization check (supports unassigned broadcast bookings too)
+  const isCustomer = booking.customer?.toString() === user._id.toString();
+  const isCaregiver = Boolean(booking.caregiverUser) && booking.caregiverUser.toString() === user._id.toString();
   const isAdmin = user.role === 'admin';
 
   if (!isCustomer && !isCaregiver && !isAdmin) {
@@ -57,6 +95,7 @@ export const raiseSos = async (user, sosData) => {
     attemptedAt: null,
     contactName: registeredContact?.name || null,
     contactRelation: registeredContact?.relation || null,
+    contactPhone: registeredContact?.phone || null,
     notes: registeredContact?.phone
       ? 'Emergency contact identified. Automated SMS/Telephony emergency dispatch provider is not configured in this environment.'
       : 'No emergency contact registered in customer profile. Automated dispatch is not configured.',
@@ -88,8 +127,8 @@ export const raiseSos = async (user, sosData) => {
         raisedBy: user._id,
         raisedByRole: user.role,
         customer: booking.customer,
-        caregiver: booking.caregiver,
-        caregiverUser: booking.caregiverUser,
+        caregiver: booking.caregiver || null,
+        caregiverUser: booking.caregiverUser || null,
         priority: priority || 'Critical',
         status: 'Open',
         location: location || { isAvailable: false },
@@ -106,27 +145,57 @@ export const raiseSos = async (user, sosData) => {
     }
   }
 
-  // 7. Fail-safe notification to counterpart participant
+  // 7. Fail-safe notification to counterpart participant (if assigned) & Operations Desk admins
   const notifyRecipient = isCustomer ? booking.caregiverUser : booking.customer;
-  await safeDispatchNotification({
-    recipient: notifyRecipient,
-    type: 'sos_raised',
-    title: '🚨 Emergency SOS Incident Raised',
-    message: `Emergency SOS (${incident.incidentNumber}) was raised for booking #${booking._id.toString().slice(-6)}: ${summary.slice(0, 100)}`,
-    metadata: {
-      bookingId: booking._id,
-      sosIncidentId: incident._id,
-      incidentNumber: incident.incidentNumber,
-      priority: incident.priority,
-    },
-    idempotencyKey: `sos:${incident._id}:${notifyRecipient}`,
-  });
+  if (notifyRecipient) {
+    await safeDispatchNotification({
+      recipient: notifyRecipient,
+      type: 'sos_raised',
+      title: '🚨 Emergency SOS Incident Raised',
+      message: `Emergency SOS (${incident.incidentNumber}) was raised for booking #${booking._id.toString().slice(-6)}: ${summary.slice(0, 100)}`,
+      metadata: {
+        bookingId: booking._id,
+        sosIncidentId: incident._id,
+        incidentNumber: incident.incidentNumber,
+        priority: incident.priority,
+      },
+      idempotencyKey: `sos:${incident._id}:${notifyRecipient}`,
+    });
+  }
 
-  return incident.populate([
-    { path: 'customer', select: 'fullName email phone' },
-    { path: 'caregiverUser', select: 'fullName email phone' },
-    { path: 'booking', select: 'serviceName status startDateTime endDateTime location' },
-  ]);
+  // Notify active admin operations desk users (guarded against disconnected unit tests)
+  const canQueryAdmins =
+    !(process.env.NODE_ENV === 'test' && mongoose.connection.readyState === 0 && User.find === mongoose.Model.find);
+  if (canQueryAdmins) {
+    try {
+      const admins = await User.find({ role: 'admin', status: 'active' }).select('_id');
+      await Promise.all(
+        (admins || [])
+          .filter((adm) => adm?._id && adm._id.toString() !== user._id.toString())
+          .map((adm) =>
+            safeDispatchNotification({
+              recipient: adm._id,
+              type: 'sos_raised',
+              title: `🚨 SOS Alert (${incident.incidentNumber})`,
+              message: `${user.role === 'caregiver' ? 'Caretaker' : 'Customer'} raised an SOS for booking #${booking._id.toString().slice(-6)}: ${summary.slice(0, 100)}`,
+              metadata: {
+                bookingId: booking._id,
+                sosIncidentId: incident._id,
+                incidentNumber: incident.incidentNumber,
+                priority: incident.priority,
+              },
+              idempotencyKey: `sos:${incident._id}:admin:${adm._id}`,
+            }),
+          ),
+      );
+    } catch {
+      // Non-blocking admin notification lookup
+    }
+  }
+
+  emitSosEvent(incident, 'raised');
+
+  return incident.populate(SOS_POPULATE_FIELDS);
 };
 
 /**
@@ -165,9 +234,16 @@ export const getSosIncidents = async (user, query = {}) => {
       .populate('customer', 'fullName email phone')
       .populate('caregiverUser', 'fullName email phone')
       .populate('assignedTo', 'fullName email')
-      .populate('booking', 'serviceName status startDateTime endDateTime'),
+      .populate('booking', 'serviceName status bookingType days startDateTime endDateTime location patientDetails'),
     SosIncident.countDocuments(filter),
   ]);
+
+  if (Array.isArray(incidents) && incidents.length > 0 && mongoose.connection.readyState === 1) {
+    await SosIncident.populate(incidents, [
+      { path: 'raisedBy', select: 'fullName email phone role' },
+      { path: 'timeline.by', select: 'fullName role' },
+    ]);
+  }
 
   return {
     incidents,
@@ -195,8 +271,12 @@ export const getSosById = async (user, incidentId) => {
     .populate('customer', 'fullName email phone')
     .populate('caregiverUser', 'fullName email phone')
     .populate('assignedTo', 'fullName email')
-    .populate('booking', 'serviceName status startDateTime endDateTime location')
+    .populate('booking', 'serviceName status bookingType days startDateTime endDateTime location patientDetails')
     .populate('timeline.by', 'fullName role');
+
+  if (incident && typeof incident.populate === 'function' && mongoose.connection.readyState === 1) {
+    await incident.populate('raisedBy', 'fullName email phone role');
+  }
 
   if (!incident) {
     const err = new Error('SOS incident not found');
@@ -206,8 +286,8 @@ export const getSosById = async (user, incidentId) => {
   }
 
   // Object-level authorization check
-  const isCustomer = incident.customer._id.toString() === user._id.toString();
-  const isCaregiver = incident.caregiverUser._id.toString() === user._id.toString();
+  const isCustomer = incident.customer?._id?.toString() === user._id.toString();
+  const isCaregiver = Boolean(incident.caregiverUser?._id) && incident.caregiverUser._id.toString() === user._id.toString();
   const isAdmin = user.role === 'admin';
 
   if (!isCustomer && !isCaregiver && !isAdmin) {
@@ -280,11 +360,9 @@ export const assignSos = async (user, incidentId, assignData) => {
 
   await incident.save();
 
-  return incident.populate([
-    { path: 'assignedTo', select: 'fullName email' },
-    { path: 'customer', select: 'fullName email phone' },
-    { path: 'caregiverUser', select: 'fullName email phone' },
-  ]);
+  emitSosEvent(incident, 'assigned');
+
+  return incident.populate(SOS_POPULATE_FIELDS);
 };
 
 /**
@@ -307,8 +385,8 @@ export const addTimelineNote = async (user, incidentId, timelineData) => {
   }
 
   // Participant authorization
-  const isCustomer = incident.customer.toString() === user._id.toString();
-  const isCaregiver = incident.caregiverUser.toString() === user._id.toString();
+  const isCustomer = incident.customer?.toString() === user._id.toString();
+  const isCaregiver = Boolean(incident.caregiverUser) && incident.caregiverUser.toString() === user._id.toString();
   const isAdmin = user.role === 'admin';
 
   if (!isCustomer && !isCaregiver && !isAdmin) {
@@ -335,6 +413,11 @@ export const addTimelineNote = async (user, incidentId, timelineData) => {
 
   await incident.save();
 
+  emitSosEvent(incident, 'timeline');
+
+  if (typeof incident.populate === 'function') {
+    return incident.populate(SOS_POPULATE_FIELDS);
+  }
   return incident;
 };
 
@@ -390,8 +473,10 @@ export const resolveSos = async (user, incidentId, resolveData) => {
 
   await incident.save();
 
+  emitSosEvent(incident, 'resolved');
+
   return incident.populate([
+    ...SOS_POPULATE_FIELDS,
     { path: 'resolution.resolvedBy', select: 'fullName email' },
-    { path: 'assignedTo', select: 'fullName email' },
   ]);
 };

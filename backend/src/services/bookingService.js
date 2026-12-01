@@ -600,11 +600,22 @@ export const getBookings = async (user, query = {}) => {
         declinedByCaregivers: user._id,
       };
 
+      const expiredBroadcastQuery = {
+        caregiver: null,
+        status: { $in: ['pending', 'expired'] },
+        broadcastExpiresAt: { $lte: new Date() },
+        endDateTime: { $gt: new Date() },
+        declinedByCaregivers: { $ne: user._id },
+        preferredGender: { $in: genderMatch },
+      };
+
       if (status === 'pending') {
         filter.$or = [
           { caregiverUser: user._id, status: 'pending' },
           openBroadcastQuery,
         ];
+      } else if (status === 'expired') {
+        filter.$or = [expiredBroadcastQuery];
       } else if (status === 'rejected' || status === 'declined') {
         filter.$or = [
           { caregiverUser: user._id, status: 'rejected' },
@@ -617,6 +628,7 @@ export const getBookings = async (user, query = {}) => {
         filter.$or = [
           { caregiverUser: user._id },
           openBroadcastQuery,
+          expiredBroadcastQuery,
           declinedBroadcastQuery,
         ];
       }
@@ -844,7 +856,13 @@ export const acceptBooking = async (user, bookingId) => {
     }
 
     // 2. State machine transition check
-    if (booking.status !== 'pending') {
+    // Direct bookings require 'pending'; unclaimed broadcast bookings can also be claimed after 1h if shift hasn't ended
+    const isUnclaimedBroadcast = !booking.caregiver;
+    const isClaimableBroadcastStatus =
+      isUnclaimedBroadcast &&
+      (booking.status === 'pending' || (booking.status === 'expired' && booking.endDateTime > new Date()));
+
+    if (booking.status !== 'pending' && !isClaimableBroadcastStatus) {
       const err = new Error(
         `Cannot accept booking with status '${booking.status}'. Only pending requests can be accepted.`,
       );
@@ -989,12 +1007,15 @@ export const acceptBooking = async (user, bookingId) => {
     }
 
     // Case B: On-Demand Broadcast Booking -> Multi-Caregiver Acceptance / Bidding Model
-    // 0. Broadcast Expiration Check (1-Hour Acceptance Window)
-    if (booking.broadcastExpiresAt && new Date() > new Date(booking.broadcastExpiresAt)) {
-      const err = new Error('This broadcast request has expired (1-hour window elapsed).');
+    // Allow applications during the 1-hour broadcast OR from the "After 1 Hr (Unclaimed)" feed before shift end
+    if (booking.status === 'expired' && (!booking.endDateTime || new Date(booking.endDateTime) <= new Date())) {
+      const err = new Error('This booking shift window has already ended.');
       err.statusCode = 400;
       err.name = 'ValidationError';
       throw err;
+    }
+    if (booking.status === 'expired') {
+      booking.status = 'pending';
     }
 
     // 1. Gender Requirement Check
@@ -1251,6 +1272,156 @@ export const selectCaregiver = async (user, bookingId, caregiverId) => {
         populate: { path: 'user', select: 'fullName email phone avatar' },
       },
       { path: 'applicants.caregiverUser', select: 'fullName email phone avatar' },
+    ]);
+  });
+};
+
+/**
+ * Customer picks a verified caretaker directly (e.g. after the 1-hour broadcast expires with no acceptance)
+ * and dispatches a direct pending care request to that caretaker.
+ */
+export const requestDirectCaregiver = async (user, bookingId, caregiverId) => {
+  if (!mongoose.Types.ObjectId.isValid(bookingId) || !mongoose.Types.ObjectId.isValid(caregiverId)) {
+    const err = new Error('Valid booking and caregiver identifiers are required');
+    err.statusCode = 400;
+    err.name = 'ValidationError';
+    throw err;
+  }
+
+  return executeWithTransactionRetry(async (session) => {
+    const booking = await Booking.findById(bookingId).session(session);
+    if (!booking) {
+      const err = new Error('Booking not found');
+      err.statusCode = 404;
+      err.name = 'NotFoundError';
+      throw err;
+    }
+
+    const isCustomer = booking.customer.toString() === user._id.toString();
+    const isAdmin = user.role === 'admin';
+    if (!isCustomer && !isAdmin) {
+      const err = new Error('Only the customer who created this booking can send a care request');
+      err.statusCode = 403;
+      err.name = 'ForbiddenError';
+      throw err;
+    }
+
+    const canAssignDirect =
+      ['pending', 'expired', 'rejected'].includes(booking.status) &&
+      (!booking.caregiver || booking.status === 'rejected');
+    if (!canAssignDirect) {
+      const err = new Error(`Cannot send direct request for a booking with status '${booking.status}'`);
+      err.statusCode = 400;
+      err.name = 'ValidationError';
+      throw err;
+    }
+
+    // Look up by CaregiverProfile._id or linked User._id
+    let caregiver = await CaregiverProfile.findById(caregiverId).populate('user').session(session);
+    if (!caregiver) {
+      caregiver = await CaregiverProfile.findOne({ user: caregiverId }).populate('user').session(session);
+    }
+
+    if (
+      !caregiver ||
+      caregiver.verificationStatus !== 'verified' ||
+      !caregiver.user ||
+      caregiver.user.status !== 'active'
+    ) {
+      const err = new Error('Selected caretaker is not currently active or verified');
+      err.statusCode = 400;
+      err.name = 'ValidationError';
+      throw err;
+    }
+
+    const conflict = await Booking.findOne({
+      _id: { $ne: booking._id },
+      caregiver: caregiver._id,
+      status: { $in: ['confirmed', 'in_progress'] },
+      startDateTime: { $lt: booking.endDateTime },
+      endDateTime: { $gt: booking.startDateTime },
+    }).session(session);
+
+    if (conflict) {
+      const err = new Error('Selected caretaker has another confirmed booking during this schedule');
+      err.statusCode = 409;
+      err.name = 'ConflictError';
+      throw err;
+    }
+
+    const pricingConfig = await getPlatformPricingSettings();
+    const quote = calculateComprehensiveQuote({
+      bookingType: booking.bookingType || 'hourly',
+      hours: booking.totalHours,
+      days: booking.days || 1,
+      caregiver,
+      pricingConfig,
+    });
+
+    booking.caregiver = caregiver._id;
+    booking.caregiverUser = caregiver.user._id;
+    booking.hourlyRate = quote.effectiveHourlyRate;
+    booking.totalAmount = quote.baseAmount;
+    booking.discountAmount = quote.discountAmount || 0;
+    booking.status = 'pending';
+    booking.broadcastExpiresAt = null;
+    booking.rejectedAt = null;
+    booking.cancellationReason = null;
+    booking.declinedByCaregivers = (booking.declinedByCaregivers || []).filter(
+      (id) => String(id) !== String(caregiver.user._id),
+    );
+
+    await booking.save({ session });
+
+    if (mongoose.connection?.readyState !== 0 || Object.prototype.hasOwnProperty.call(Transaction, 'updateOne')) {
+      await Transaction.updateOne(
+        { booking: booking._id },
+        {
+          $set: {
+            caregiver: caregiver._id,
+            caregiverUser: caregiver.user._id,
+          },
+        },
+        { session },
+      ).catch(() => {});
+    }
+
+    const customerUser = await User.findById(booking.customer).select('fullName').lean();
+    const customerName = customerUser?.fullName || 'A customer';
+
+    safeDispatchNotification({
+      recipient: caregiver.user._id,
+      type: 'booking_created',
+      title: 'New Direct Care Request',
+      message: `${customerName} selected you for ${booking.serviceName} (#${String(booking._id).slice(-6)}). Review and accept to confirm.`,
+      metadata: {
+        bookingId: booking._id,
+        caregiverId: caregiver._id,
+        directRequest: true,
+      },
+    });
+
+    try {
+      const io = getIO();
+      if (io) {
+        const payload = {
+          bookingId: booking._id.toString(),
+          caregiverId: caregiver._id.toString(),
+          directRequest: true,
+        };
+        io.to(`user:${caregiver.user._id}`).emit('booking:broadcast', payload);
+        io.to(`booking:${booking._id}`).emit('booking:direct_requested', payload);
+      }
+    } catch (_) {}
+
+    return booking.populate([
+      { path: 'customer', select: 'fullName email phone' },
+      {
+        path: 'caregiver',
+        select: 'qualification city hourlyRate avatar gender rating experienceYears bio',
+        populate: { path: 'user', select: 'fullName email phone avatar' },
+      },
+      { path: 'service', select: 'name slug category baseHourlyRate' },
     ]);
   });
 };

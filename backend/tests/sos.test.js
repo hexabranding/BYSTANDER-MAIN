@@ -965,3 +965,74 @@ test('Step 10A - 12: raiseSos retries transparently on MongoDB duplicate key col
     SosIncident.create = originalCreateIncident;
   }
 });
+
+// -----------------------------------------------------------------------------
+// Test 13: Null coordinates preserve unavailable status & broadcast bookings work
+// -----------------------------------------------------------------------------
+test('Step 10A - 13: validateRaiseSos ignores null GPS coords and raiseSos supports unassigned broadcast bookings', async () => {
+  const validBookingId = new mongoose.Types.ObjectId().toString();
+  const customerId = new mongoose.Types.ObjectId().toString();
+
+  // 1. Null lat/lng from denied browser geolocation must NOT coerce to (0, 0)
+  const { req, res, next, getNextCalled, getNextError } = createMockReqRes({
+    body: {
+      bookingId: validBookingId,
+      summary: 'Customer needs urgent help, GPS denied',
+      location: {
+        isAvailable: false,
+        label: 'Location permission denied — coordinates omitted',
+        latitude: null,
+        longitude: null,
+        accuracy: null,
+      },
+    },
+  });
+  validateRaiseSos(req, res, next);
+  assert.equal(getNextCalled(), true);
+  assert.equal(getNextError(), null);
+  assert.equal(req.sosData.location.isAvailable, false);
+  assert.equal(req.sosData.location.latitude, null);
+  assert.equal(req.sosData.location.longitude, null);
+  assert.equal(req.sosData.location.label, 'Location permission denied — coordinates omitted');
+
+  // 2. Customer can raise SOS on an unassigned broadcast booking (caregiver: null, caregiverUser: null)
+  const originalFindByIdBooking = Booking.findById;
+  const originalFindOneCustomer = CustomerProfile.findOne;
+  const originalCreateIncident = SosIncident.create;
+
+  let capturedDoc = null;
+  try {
+    Booking.findById = async () => ({
+      _id: validBookingId,
+      customer: customerId,
+      caregiver: null,
+      caregiverUser: null,
+      status: 'pending',
+    });
+    CustomerProfile.findOne = async () => null;
+    SosIncident.create = async (doc) => {
+      capturedDoc = doc;
+      return {
+        ...doc,
+        _id: new mongoose.Types.ObjectId(),
+        populate: async function () {
+          return this;
+        },
+      };
+    };
+
+    const incident = await sosService.raiseSos(
+      { _id: customerId, role: 'customer' },
+      { bookingId: validBookingId, summary: 'Urgent help needed on broadcast booking', location: req.sosData.location },
+    );
+
+    assert.ok(incident);
+    assert.equal(capturedDoc.caregiver, null);
+    assert.equal(capturedDoc.caregiverUser, null);
+    assert.equal(incident.status, 'Open');
+  } finally {
+    Booking.findById = originalFindByIdBooking;
+    CustomerProfile.findOne = originalFindOneCustomer;
+    SosIncident.create = originalCreateIncident;
+  }
+});

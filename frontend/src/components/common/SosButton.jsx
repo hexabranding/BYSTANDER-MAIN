@@ -1,15 +1,36 @@
 import { useCallback, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { AlertCircle, AlertTriangle, CheckCircle2, MapPin, Phone, Siren, ShieldAlert } from 'lucide-react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import {
+  AlertCircle,
+  AlertTriangle,
+  MapPin,
+  Phone,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  Siren,
+} from 'lucide-react'
 import { toast } from 'sonner'
-import { ConfirmationDialog } from '@/components/common/ConfirmationDialog'
 import { Modal } from '@/components/common/Modal'
 import { Button } from '@/components/common/Button'
 import { StatusBadge } from '@/components/common/StatusBadge'
 import { useAuth } from '@/context/AuthContext'
 import { useData } from '@/context/DataContext'
-import { formatDateTime } from '@/utils/format'
+import { formatDate, formatDateTime } from '@/utils/format'
 import { sosService, bookingService, isMongoObjectId } from '@/services'
+import { onSosUpdated } from '@/services/socket'
+
+const ELIGIBLE_STATUS_PRIORITY = {
+  'In Progress': 1,
+  Confirmed: 2,
+  Pending: 3,
+}
+
+const getStatusBadgeValue = (status) => {
+  if (status === 'Resolved' || status === 'False Alarm') return 'Completed'
+  if (status === 'Under Investigation') return 'In Progress'
+  return 'Critical'
+}
 
 /**
  * Captures live browser GPS coordinates if granted.
@@ -66,6 +87,7 @@ function captureLocation() {
 
 export function SosButton({ bookingId: explicitBookingId, className }) {
   const navigate = useNavigate()
+  const location = useLocation()
   const { user } = useAuth()
   const { sos: localSosList, createSos: localCreateSos } = useData()
 
@@ -73,102 +95,193 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
   const [noBookingOpen, setNoBookingOpen] = useState(false)
   const [statusOpen, setStatusOpen] = useState(false)
   const [sending, setSending] = useState(false)
+  const [opening, setOpening] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const [activeAlert, setActiveAlert] = useState(null)
-  const [resolvedBookingId, setResolvedBookingId] = useState(explicitBookingId || null)
+  const [eligibleBookings, setEligibleBookings] = useState([])
+  const [resolvedBookingId, setResolvedBookingId] = useState(explicitBookingId || '')
+  const [emergencyNote, setEmergencyNote] = useState('')
+  const [timelineNote, setTimelineNote] = useState('')
+  const [sendingNote, setSendingNote] = useState(false)
 
-  // Fetch open SOS incidents for current user
+  // Fetch open SOS incidents for current user without stale closure loops
   const refreshActiveSos = useCallback(async () => {
-    if (!user) return
+    if (!user) {
+      setActiveAlert(null)
+      return null
+    }
     try {
-      const res = await sosService.getSosIncidents({ limit: 5 })
+      const res = await sosService.getSosIncidents({ limit: 10 })
       const list = res.incidents || []
       const open = list.find((i) => i.status === 'Open' || i.status === 'Under Investigation')
-      if (open) {
-        setActiveAlert(open)
-      } else if (list.length > 0 && !activeAlert) {
-        setActiveAlert(list[0])
-      }
+      const nextAlert = open || list[0] || null
+      setActiveAlert(nextAlert)
+      return nextAlert
     } catch {
-      // In case of unauthenticated or network error, fallback to local store if present
       if (Array.isArray(localSosList) && localSosList.length > 0) {
         const raisedByMe = localSosList.filter((s) => s.raisedBy === user?.name)
         const open = raisedByMe.find((s) => s.status === 'Open' || s.status === 'Under Investigation')
-        if (open) setActiveAlert(open)
+        const nextAlert = open || null
+        setActiveAlert(nextAlert)
+        return nextAlert
       }
+      return null
     }
-  }, [user, localSosList, activeAlert])
+  }, [user, localSosList])
 
   useEffect(() => {
     refreshActiveSos()
   }, [refreshActiveSos])
 
-  const handleOpen = async () => {
-    // If there is an active/open alert, show status dialog immediately
-    if (activeAlert && (activeAlert.status === 'Open' || activeAlert.status === 'Under Investigation')) {
-      setStatusOpen(true)
-      return
+  useEffect(() => {
+    if (!user) return undefined
+    const unsubscribe = onSosUpdated(() => {
+      refreshActiveSos()
+    })
+    return () => {
+      if (typeof unsubscribe === 'function') unsubscribe()
     }
+  }, [user, refreshActiveSos])
 
-    // Determine bookingId: check explicit prop, or fetch caller's ongoing/active bookings
-    let targetBookingId = explicitBookingId
-    if (!targetBookingId || !isMongoObjectId(targetBookingId)) {
-      try {
-        const bookingsRes = await bookingService.getBookings({ limit: 10 })
-        const activeBookings = (bookingsRes.bookings || []).filter(
-          (b) => b.status === 'In Progress' || b.status === 'Confirmed' || b.status === 'Pending',
-        )
-        if (activeBookings.length > 0) {
-          targetBookingId = activeBookings[0].id
-        }
-      } catch {
-        // Fallback to checking local mock bookings if unauthenticated
+  const loadEligibleBookings = async () => {
+    const match = location.pathname.match(/\/bookings\/([a-f0-9]{24})/i)
+    const routeBookingId = match?.[1] || null
+    const preferredId =
+      (explicitBookingId && isMongoObjectId(explicitBookingId) && explicitBookingId) ||
+      routeBookingId
+
+    try {
+      const bookingsRes = await bookingService.getBookings({ limit: 50 })
+      const eligible = (bookingsRes.bookings || [])
+        .filter((b) => ELIGIBLE_STATUS_PRIORITY[b.status] && isMongoObjectId(b.id))
+        .sort((a, b) => (ELIGIBLE_STATUS_PRIORITY[a.status] || 9) - (ELIGIBLE_STATUS_PRIORITY[b.status] || 9))
+
+      setEligibleBookings(eligible)
+
+      if (preferredId && eligible.some((b) => b.id === preferredId)) {
+        return { eligible, targetId: preferredId }
       }
+      if (preferredId && isMongoObjectId(preferredId)) {
+        return { eligible, targetId: preferredId }
+      }
+      return { eligible, targetId: eligible[0]?.id || '' }
+    } catch {
+      setEligibleBookings([])
+      return { eligible: [], targetId: preferredId || '' }
     }
-
-    if (!targetBookingId || !isMongoObjectId(targetBookingId)) {
-      // No valid active booking exists — explain requirement safely
-      setNoBookingOpen(true)
-      return
-    }
-
-    setResolvedBookingId(targetBookingId)
-    setConfirmOpen(true)
   }
 
-  const handleTrigger = async () => {
+  const handleOpen = async () => {
+    setOpening(true)
+    try {
+      const latestAlert = await refreshActiveSos()
+      const currentAlert = latestAlert || activeAlert
+
+      if (currentAlert && (currentAlert.status === 'Open' || currentAlert.status === 'Under Investigation')) {
+        setStatusOpen(true)
+        return
+      }
+
+      const { targetId } = await loadEligibleBookings()
+      if (!targetId || !isMongoObjectId(targetId)) {
+        setNoBookingOpen(true)
+        return
+      }
+
+      setResolvedBookingId(targetId)
+      setEmergencyNote('')
+      setConfirmOpen(true)
+    } finally {
+      setOpening(false)
+    }
+  }
+
+  const handleTrigger = async (event) => {
+    event?.preventDefault()
+    if (!resolvedBookingId || !isMongoObjectId(resolvedBookingId)) {
+      toast.error('Please select an active booking before raising an SOS alert.')
+      return
+    }
+
     setSending(true)
     try {
-      const location = await captureLocation()
-      const summary = `Emergency SOS raised by ${user?.name || user?.role || 'user'}. Urgent assistance requested.`
+      const gpsLocation = await captureLocation()
+      const customNote = emergencyNote.trim()
+      const summary =
+        customNote.length >= 5
+          ? customNote
+          : `Emergency SOS raised by ${user?.name || user?.role || 'user'}. Urgent assistance requested.`
 
       const incident = await sosService.raiseSos({
         bookingId: resolvedBookingId,
         summary,
         priority: 'Critical',
-        location,
+        location: gpsLocation,
       })
 
       setActiveAlert(incident)
       setConfirmOpen(false)
+      setEmergencyNote('')
       setStatusOpen(true)
       toast.success(`SOS incident ${incident.incidentNumber} raised`, {
-        description: 'Operations desk alerted. External telephony/SMS dispatch is not configured.',
+        description: 'Operations desk alerted and incident logged.',
       })
 
-      // Sync local context for backward compatibility
       if (typeof localCreateSos === 'function') {
         localCreateSos({
           id: incident.incidentNumber,
           bookingId: resolvedBookingId,
           raisedBy: user?.name || 'User',
           summary,
-          location,
+          location: gpsLocation,
         })
       }
     } catch (err) {
       toast.error(err.message || 'Failed to raise SOS emergency alert')
     } finally {
       setSending(false)
+    }
+  }
+
+  const handleRefreshStatus = async () => {
+    if (!activeAlert?.id || !isMongoObjectId(activeAlert.id)) {
+      await refreshActiveSos()
+      return
+    }
+    setRefreshing(true)
+    try {
+      const updated = await sosService.getSosById(activeAlert.id)
+      setActiveAlert(updated)
+    } catch (err) {
+      toast.error(err.message || 'Could not refresh SOS status')
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  const handleSendTimelineNote = async (event) => {
+    event.preventDefault()
+    const clean = timelineNote.trim()
+    if (!activeAlert?.id || !isMongoObjectId(activeAlert.id)) return
+    if (clean.length < 3) {
+      toast.error('Please enter at least 3 characters for your update.')
+      return
+    }
+
+    setSendingNote(true)
+    try {
+      await sosService.addTimelineNote(activeAlert.id, {
+        action: user?.role === 'caregiver' ? 'Caretaker Update' : 'Customer Update',
+        notes: clean,
+      })
+      const refreshed = await sosService.getSosById(activeAlert.id)
+      setActiveAlert(refreshed)
+      setTimelineNote('')
+      toast.success('Update added to SOS timeline')
+    } catch (err) {
+      toast.error(err.message || 'Failed to send update')
+    } finally {
+      setSendingNote(false)
     }
   }
 
@@ -179,6 +292,7 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
       <button
         type="button"
         onClick={handleOpen}
+        disabled={opening}
         className={
           className ||
           'fixed right-4 bottom-20 z-40 inline-flex items-center gap-2 rounded-full bg-danger-600 px-4 py-3 text-sm font-bold text-white shadow-[0_14px_30px_-10px_rgba(220,38,38,0.8)] transition hover:scale-105 hover:bg-danger-700 sm:right-6 sm:bottom-6'
@@ -186,23 +300,79 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
         aria-label={hasOpenAlert ? 'View active SOS incident status' : 'Raise SOS emergency alert'}
       >
         <Siren className="h-4 w-4" />
-        SOS
+        <span>{opening ? 'Checking…' : hasOpenAlert ? 'SOS Active' : 'SOS'}</span>
         {hasOpenAlert ? (
           <span className="absolute -top-1 -right-1 h-3 w-3 animate-ping rounded-full bg-white" aria-hidden="true" />
         ) : null}
       </button>
 
-      {/* Confirmation Dialog before raising SOS */}
-      <ConfirmationDialog
+      {/* Raise Emergency SOS Confirmation Modal */}
+      <Modal
         open={confirmOpen}
-        onClose={() => setConfirmOpen(false)}
-        onConfirm={handleTrigger}
-        tone="danger"
-        loading={sending}
+        onClose={() => !sending && setConfirmOpen(false)}
         title="Raise an emergency SOS?"
-        message="This alerts our operations desk and records your incident in the care engagement audit log. Only trigger this for a genuine safety concern or clinical emergency."
-        confirmLabel={sending ? 'Raising SOS…' : 'Yes, raise SOS'}
-      />
+        subtitle="Alerts Bystander operations desk & counterpart participant immediately"
+        size="md"
+        footer={
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="ghost" onClick={() => setConfirmOpen(false)} disabled={sending}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              icon={Siren}
+              loading={sending}
+              onClick={handleTrigger}
+            >
+              {sending ? 'Raising SOS…' : 'Yes, raise SOS'}
+            </Button>
+          </div>
+        }
+      >
+        <form onSubmit={handleTrigger} className="space-y-4">
+          <div className="flex items-start gap-3 rounded-xl border border-danger-200 bg-danger-50 p-3.5 text-danger-800">
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-danger-600" />
+            <p className="text-xs leading-relaxed">
+              This alerts our on-call operations desk, shares your current GPS location (if permitted), and logs a high-priority safety incident on your booking.
+            </p>
+          </div>
+
+          {eligibleBookings.length > 0 ? (
+            <div>
+              <label htmlFor="sos-booking-select" className="block text-xs font-bold uppercase tracking-wider text-faint">
+                Active booking
+              </label>
+              <select
+                id="sos-booking-select"
+                value={resolvedBookingId}
+                onChange={(e) => setResolvedBookingId(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm font-medium text-ink focus:border-primary-500 focus:outline-none"
+              >
+                {eligibleBookings.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.ref || `#${b.id.slice(-6)}`} · {b.service} ({b.status} · {formatDate(b.date)})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+
+          <div>
+            <label htmlFor="sos-emergency-note" className="block text-xs font-bold uppercase tracking-wider text-faint">
+              What is happening? (optional)
+            </label>
+            <textarea
+              id="sos-emergency-note"
+              rows={3}
+              value={emergencyNote}
+              onChange={(e) => setEmergencyNote(e.target.value)}
+              placeholder="e.g. Patient needs urgent medical support, caretaker unresponsive, or safety concern…"
+              maxLength={500}
+              className="mt-1.5 w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-faint focus:border-danger-500 focus:outline-none"
+            />
+          </div>
+        </form>
+      </Modal>
 
       {/* Dialog when no active booking exists */}
       <Modal
@@ -256,27 +426,37 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
         subtitle={activeAlert ? `Incident ${activeAlert.incidentNumber || activeAlert.id}` : 'No alert raised yet'}
         size="lg"
         footer={
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="ghost" onClick={() => setStatusOpen(false)}>
-              Close
-            </Button>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
             <Button
-              variant="outline"
-              icon={Phone}
-              href="tel:+912248901100"
+              variant="soft"
+              icon={RefreshCw}
+              loading={refreshing}
+              onClick={handleRefreshStatus}
             >
-              Call Helpline
+              Refresh status
             </Button>
-            <Button
-              variant="danger"
-              icon={Siren}
-              onClick={() => {
-                setStatusOpen(false)
-                navigate(user?.role === 'caregiver' ? '/caregiver/ambulances' : '/customer/ambulances')
-              }}
-            >
-              Call Local Ambulance
-            </Button>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row">
+              <Button variant="ghost" onClick={() => setStatusOpen(false)}>
+                Close
+              </Button>
+              <Button
+                variant="outline"
+                icon={Phone}
+                href="tel:+912248901100"
+              >
+                Call Helpline
+              </Button>
+              <Button
+                variant="danger"
+                icon={Siren}
+                onClick={() => {
+                  setStatusOpen(false)
+                  navigate(user?.role === 'caregiver' ? '/caregiver/ambulances' : '/customer/ambulances')
+                }}
+              >
+                Call Local Ambulance
+              </Button>
+            </div>
           </div>
         }
       >
@@ -291,21 +471,47 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
                   <p className="text-sm font-bold text-danger-700">
                     {activeAlert.status === 'Resolved'
                       ? 'Incident Resolved'
+                      : activeAlert.status === 'False Alarm'
+                      ? 'Closed as False Alarm'
                       : activeAlert.status === 'Under Investigation'
                       ? 'Under Investigation — Operations Desk Engaged'
                       : 'Incident Active — Operations Desk Alerted'}
                   </p>
                   <p className="text-xs text-danger-600">
+                    {activeAlert.serviceName ? `${activeAlert.serviceName} · ` : ''}
                     Reported {formatDateTime(activeAlert.reportedAt || activeAlert.createdAt)}
                   </p>
                 </div>
               </div>
               <StatusBadge
-                status={activeAlert.status === 'Resolved' ? 'Completed' : 'Critical'}
+                status={getStatusBadgeValue(activeAlert.status)}
                 size="sm"
                 dot={false}
               />
             </div>
+
+            {hasOpenAlert ? (
+              <form onSubmit={handleSendTimelineNote} className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="text"
+                  value={timelineNote}
+                  onChange={(e) => setTimelineNote(e.target.value)}
+                  placeholder="Send a live update to the operations desk…"
+                  maxLength={300}
+                  className="flex-1 rounded-xl border border-line bg-white px-3.5 py-2 text-sm text-ink placeholder:text-faint focus:border-primary-500 focus:outline-none"
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="soft"
+                  icon={Send}
+                  loading={sendingNote}
+                  disabled={timelineNote.trim().length < 3}
+                >
+                  Send update
+                </Button>
+              </form>
+            ) : null}
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="rounded-xl border border-line bg-slate-50 p-3.5">

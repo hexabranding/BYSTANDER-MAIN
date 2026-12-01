@@ -44,9 +44,18 @@ export const validateRaiseSos = (req, res, next) => {
   if (location && typeof location === 'object') {
     const lat = location.latitude !== undefined ? location.latitude : location.lat;
     const lng = location.longitude !== undefined ? location.longitude : location.lng;
+    const hasLat = lat !== undefined && lat !== null && lat !== '';
+    const hasLng = lng !== undefined && lng !== null && lng !== '';
 
-    // Check if coordinates were supplied
-    if (lat !== undefined || lng !== undefined) {
+    // Check if coordinates were supplied (null/empty means GPS denied/unavailable, never coerce to 0)
+    if (hasLat || hasLng) {
+      if (!hasLat || !hasLng) {
+        const err = new Error('Both latitude and longitude are required when sharing coordinates');
+        err.statusCode = 400;
+        err.name = 'ValidationError';
+        return next(err);
+      }
+
       const parsedLat = Number(lat);
       const parsedLng = Number(lng);
 
@@ -64,7 +73,9 @@ export const validateRaiseSos = (req, res, next) => {
         return next(err);
       }
 
-      const parsedAccuracy = location.accuracy !== undefined ? Number(location.accuracy) : null;
+      const rawAcc = location.accuracy;
+      const parsedAccuracy =
+        rawAcc !== undefined && rawAcc !== null && rawAcc !== '' ? Number(rawAcc) : null;
       if (parsedAccuracy !== null && (!Number.isFinite(parsedAccuracy) || parsedAccuracy < 0)) {
         const err = new Error('Accuracy must be a non-negative number');
         err.statusCode = 400;

@@ -19,7 +19,7 @@ import { useDebouncedValue, useDocumentTitle } from '@/hooks/useUi'
 import { usePagination } from '@/hooks/usePagination'
 import { cn } from '@/utils/cn'
 import { COMPLAINT_STATUSES } from '@/utils/constants'
-import { formatDate, formatTime } from '@/utils/format'
+import { formatDate, formatShortId, formatTime } from '@/utils/format'
 import { PageHeader } from '@/components/common/PageHeader'
 import { StatCard } from '@/components/common/StatCard'
 import { Card, CardBody, CardHeader } from '@/components/common/Card'
@@ -535,8 +535,8 @@ function ComplaintDetail({ id }) {
 
               <div className="flex flex-wrap items-center gap-2">
                 {complaint.bookingId ? (
-                  <Button size="xs" variant="secondary" to="/admin/bookings">
-                    Booking {complaint.bookingId}
+                  <Button size="xs" variant="secondary" to="/admin/bookings" title={complaint.bookingId}>
+                    Booking {formatShortId(complaint.bookingId)}
                   </Button>
                 ) : null}
                 <span className="text-xs text-faint">

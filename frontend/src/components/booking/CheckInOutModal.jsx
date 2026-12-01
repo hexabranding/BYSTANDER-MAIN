@@ -15,7 +15,7 @@ import { Modal } from '@/components/common/Modal'
 import { Button } from '@/components/common/Button'
 import { FormField, Input } from '@/components/forms/FormField'
 import { cn } from '@/utils/cn'
-import { formatDateTime } from '@/utils/format'
+import { formatDateTime, formatShortId } from '@/utils/format'
 
 export function CheckInOutModal({ open, onClose, mode = 'checkin', booking, onConfirm }) {
   const isCheckIn = mode === 'checkin'
@@ -406,7 +406,7 @@ export function CheckInOutModal({ open, onClose, mode = 'checkin', booking, onCo
       title={isCheckIn ? 'Service check-in' : 'Service check-out'}
       subtitle={
         booking
-          ? `${booking.id} · ${booking.service} · ${booking.patient?.name || booking.patientName || 'Patient'}`
+          ? `${booking.shortId || formatShortId(booking.id)} · ${booking.service} · ${booking.patient?.name || booking.patientName || 'Patient'}`
           : 'Identity verification'
       }
       footer={

@@ -24,7 +24,7 @@ import {
 import { cn } from '@/utils/cn'
 import { useDebouncedValue, useDocumentTitle } from '@/hooks/useUi'
 import { usePagination } from '@/hooks/usePagination'
-import { downloadText, formatCurrency, formatDate, toCSV } from '@/utils/format'
+import { downloadText, formatCurrency, formatDate, formatShortId, toCSV } from '@/utils/format'
 import { formatDuration } from '@/utils/duration'
 import { adminService } from '@/services/adminService'
 import { bookingService } from '@/services/bookingService'
@@ -848,8 +848,8 @@ export function CaregiversPage() {
                       selectedBookings.slice(0, 4).map((b) => (
                         <div key={b.id} className="flex items-center gap-3 px-5 py-3 transition hover:bg-mint-50/60">
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-bold text-ink">
-                              {b.id} · {b.service}
+                            <p className="truncate text-sm font-bold text-ink" title={b.id}>
+                              {b.shortId || formatShortId(b.id)} · {b.service}
                             </p>
                             <p className="text-xs text-muted">
                               {formatDate(b.date)} · {b.startTime} · {formatDuration(b.hours, { short: true })}

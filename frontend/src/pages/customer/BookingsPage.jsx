@@ -6,7 +6,7 @@ import { useAuth } from '@/context/AuthContext'
 import { useData } from '@/context/DataContext'
 import { useDebouncedValue, useDocumentTitle } from '@/hooks/useUi'
 import { usePagination } from '@/hooks/usePagination'
-import { formatCurrency, formatDate } from '@/utils/format'
+import { formatCurrency, formatDate, formatShortId } from '@/utils/format'
 import { formatDuration } from '@/utils/duration'
 import { PageHeader } from '@/components/common/PageHeader'
 import { SearchBar } from '@/components/common/SearchBar'
@@ -102,6 +102,7 @@ export function BookingsPage() {
       const matchesSearch =
         !q ||
         b.id.toLowerCase().includes(q) ||
+        (b.shortId || formatShortId(b.id)).toLowerCase().includes(q) ||
         b.ref?.toLowerCase().includes(q) ||
         b.service.toLowerCase().includes(q) ||
         b.patient?.name?.toLowerCase().includes(q)
@@ -137,7 +138,7 @@ export function BookingsPage() {
             amount: orderRes.order?.amount,
             currency: orderRes.order?.currency || 'INR',
             name: 'Bystander Healthcare',
-            description: `Shift Payment for #${b.id || b.ref} (Test Mode)`,
+            description: `Shift Payment for #${b.shortId || formatShortId(b.id)} (Test Mode)`,
             order_id: orderRes.order?.id,
             theme: { color: '#06263B' },
             handler: async function (response) {
@@ -184,7 +185,7 @@ export function BookingsPage() {
       method: 'UPI / Net Banking',
     })
     toast.success('Payment secured in simulated escrow', {
-      description: `${formatCurrency(b.total)} held in simulated escrow for ${b.id}. Tx ${tx.id}.`,
+      description: `${formatCurrency(b.total)} held in simulated escrow for ${b.shortId || formatShortId(b.id)}. Tx ${tx.id}.`,
     })
   }
 
@@ -231,7 +232,7 @@ export function BookingsPage() {
       name: cg?.name || 'Care Coordinator',
       roleLabel: cg?.qualification || 'Bystander support',
       avatar: cg?.photo || '',
-      firstMessage: `Hi, I'm reaching out regarding booking ${b.id} (${b.service} on ${formatDate(b.date)}).`,
+      firstMessage: `Hi, I'm reaching out regarding booking ${b.shortId || formatShortId(b.id)} (${b.service} on ${formatDate(b.date)}).`,
     })
     navigate(`/customer/messages?thread=${threadId}`)
   }
@@ -241,8 +242,8 @@ export function BookingsPage() {
       key: 'id',
       header: 'Booking ID',
       render: (b) => (
-        <div>
-          <p className="font-display text-sm font-bold text-ink">{b.id}</p>
+        <div title={b.id}>
+          <p className="font-display text-sm font-bold text-ink">{b.shortId || formatShortId(b.id)}</p>
           <p className="text-xs text-faint">{b.ref}</p>
         </div>
       ),

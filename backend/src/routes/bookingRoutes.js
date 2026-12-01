@@ -34,6 +34,14 @@ router.patch(
   bookingController.selectCaregiver,
 );
 
+// 4b-2. Customer sends a direct request to a chosen caretaker (e.g. after 1-hour expiry)
+router.patch(
+  '/:id/request-caregiver',
+  authorizeRoles('customer', 'admin'),
+  validateSelectCaregiver,
+  bookingController.requestCaregiver,
+);
+
 // 4c. Customer re-broadcasts pending/expired broadcast booking
 router.patch(
   '/:id/rebroadcast',

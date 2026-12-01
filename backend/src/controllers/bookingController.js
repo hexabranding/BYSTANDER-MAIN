@@ -209,6 +209,28 @@ export const selectCaregiver = async (req, res, next) => {
 };
 
 /**
+ * PATCH /api/bookings/:id/request-caregiver
+ * Customer picks a verified caretaker directly (e.g. after 1-hour broadcast expiry) and sends a request.
+ */
+export const requestCaregiver = async (req, res, next) => {
+  try {
+    const booking = await bookingService.requestDirectCaregiver(
+      req.user,
+      req.params.id,
+      req.selectedCaregiverId || req.body?.caregiverId,
+    );
+
+    res.status(200).json({
+      success: true,
+      message: 'Care request sent to the selected caretaker successfully',
+      data: booking,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
  * PATCH /api/bookings/:id/rebroadcast
  * Customer re-broadcasts a pending or expired request for 1 more hour.
  */

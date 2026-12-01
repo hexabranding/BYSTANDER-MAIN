@@ -40,7 +40,7 @@ import { useAuth } from '@/context/AuthContext'
 import { useData } from '@/context/DataContext'
 import { SERVICES } from '@/data/services'
 import { CITIES, GST_RATE, PLATFORM_FEE, KERALA_DISTRICTS, INDIAN_STATES, PRIMARY_HEALTH_CONDITIONS, HEALTH_CONDITION_SUGGESTIONS, AGE_OPTIONS_GROUPS } from '@/utils/constants'
-import { formatCurrency, formatDate, formatNumber } from '@/utils/format'
+import { formatCurrency, formatDate, formatNumber, formatShortId } from '@/utils/format'
 import { DURATION_GROUPS, durationBasis, formatDuration } from '@/utils/duration'
 import { cn } from '@/utils/cn'
 import { Card, CardBody, CardHeader } from '@/components/common/Card'
@@ -1158,16 +1158,16 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
             {/* Booking ID Fixed Layout */}
             <div className="pt-0.5">
               <div className="flex items-center justify-between">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-muted">System Booking ID</p>
-                <span className="text-[10px] font-semibold text-faint">Database Key</span>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-muted">Booking ID</p>
+                <span className="text-[10px] font-semibold text-faint">Short ID</span>
               </div>
               <div className="mt-1.5 flex items-center justify-between gap-2 rounded-xl border border-line bg-white px-3 py-2 shadow-2xs">
-                <span className="min-w-0 select-all font-mono text-xs sm:text-[13px] font-semibold text-slate-700 break-all" title={created.id}>
-                  {created.id}
+                <span className="min-w-0 select-all font-mono text-xs sm:text-[13px] font-semibold text-slate-700" title={created.id}>
+                  {created.shortId || formatShortId(created.id)}
                 </span>
                 <button
                   type="button"
-                  onClick={() => copyToClipboard(created.id, 'id')}
+                  onClick={() => copyToClipboard(created.shortId || formatShortId(created.id), 'id')}
                   className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-bold text-primary-700 hover:bg-primary-50 transition active:scale-95 cursor-pointer"
                   title="Copy Booking ID"
                 >

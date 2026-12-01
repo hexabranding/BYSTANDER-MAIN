@@ -251,6 +251,7 @@ export function JobsPage() {
   const counts = useMemo(
     () => ({
       open: myJobs.filter((j) => j.status === 'Open').length,
+      expired: myJobs.filter((j) => j.status === 'Expired').length,
       accepted: myJobs.filter((j) => j.status === 'Accepted').length,
       declined: myJobs.filter((j) => j.status === 'Declined').length,
       all: myJobs.length,
@@ -391,6 +392,7 @@ export function JobsPage() {
       <Tabs
         tabs={[
           { id: 'open', label: 'Open', count: counts.open },
+          { id: 'expired', label: 'After 1 Hr', count: counts.expired },
           { id: 'accepted', label: 'Accepted', count: counts.accepted },
           { id: 'declined', label: 'Declined', count: counts.declined },
           { id: 'all', label: 'All', count: counts.all },
@@ -554,6 +556,11 @@ export function JobsPage() {
                           </span>
                         ) : null}
                         {job.status !== 'Open' ? <StatusBadge status={job.status} size="sm" /> : null}
+                        {job.caregiverId && job.status === 'Open' ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-primary-200 bg-primary-50 px-2.5 py-0.5 text-[11px] font-bold text-primary-800">
+                            Direct Request
+                          </span>
+                        ) : null}
                         {preferredGender && preferredGender !== 'Any' ? (
                           <span
                             className={cn(
@@ -666,7 +673,7 @@ export function JobsPage() {
                     <Button variant="ghost" size="xs" to={`/caregiver/jobs/${job.id}`}>
                       Details
                     </Button>
-                    {job.status === 'Open' ? (
+                    {job.status === 'Open' || job.status === 'Expired' ? (
                       hasApplied ? (
                         <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800">
                           Offer Sent · Awaiting Customer Decision
@@ -681,7 +688,7 @@ export function JobsPage() {
                             Decline
                           </Button>
                           <Button variant="primary" size="sm" onClick={() => setDialog({ type: 'accept', job })}>
-                            Accept & Send Offer
+                            {job.caregiverId ? 'Accept Request' : 'Accept & Send Offer'}
                           </Button>
                         </>
                       )
@@ -747,15 +754,27 @@ export function JobsPage() {
         onClose={() => setDialog(null)}
         onConfirm={handleConfirm}
         tone={dialog?.type === 'accept' ? 'success' : 'danger'}
-        title={dialog?.type === 'accept' ? 'Accept job & send offer?' : 'Decline this job?'}
+        title={
+          dialog?.type === 'accept'
+            ? (dialog?.job?.caregiverId ? 'Accept direct care request?' : 'Accept job & send offer?')
+            : 'Decline this job?'
+        }
         message={
           dialog
             ? dialog.type === 'accept'
-              ? `${dialog.job.service} on ${formatDate(dialog.job.date, { long: true })} · ${dialog.job.shift} in ${dialog.job.area}. Your profile and hourly rate will be submitted to ${dialog.job.customerName}. When selected by the customer, this booking is confirmed.`
+              ? dialog.job.caregiverId
+                ? `${dialog.job.service} on ${formatDate(dialog.job.date, { long: true })} · ${dialog.job.shift} in ${dialog.job.area}. Accepting this direct request from ${dialog.job.customerName} confirms the booking immediately.`
+                : `${dialog.job.service} on ${formatDate(dialog.job.date, { long: true })} · ${dialog.job.shift} in ${dialog.job.area}. Your profile and hourly rate will be submitted to ${dialog.job.customerName}. When selected by the customer, this booking is confirmed.`
               : `${dialog.job.service} on ${formatDate(dialog.job.date, { long: true })} will be released to other verified caretakers. This cannot be undone.`
             : ''
         }
-        confirmLabel={dialog?.type === 'accept' ? (actionLoading ? 'Submitting offer…' : 'Send offer') : (actionLoading ? 'Declining…' : 'Decline job')}
+        confirmLabel={
+          dialog?.type === 'accept'
+            ? actionLoading
+              ? (dialog?.job?.caregiverId ? 'Confirming…' : 'Submitting offer…')
+              : (dialog?.job?.caregiverId ? 'Accept & confirm' : 'Send offer')
+            : (actionLoading ? 'Declining…' : 'Decline job')
+        }
       />
     </div>
   )

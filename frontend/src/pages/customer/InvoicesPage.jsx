@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { useAuth } from '@/context/AuthContext'
 import { useDebouncedValue, useDocumentTitle } from '@/hooks/useUi'
 import { usePagination } from '@/hooks/usePagination'
-import { downloadText, formatCurrency, formatDate } from '@/utils/format'
+import { downloadText, formatCurrency, formatDate, formatShortId } from '@/utils/format'
 import { durationBasis, formatDuration } from '@/utils/duration'
 import { GST_RATE, PLATFORM_FEE } from '@/utils/constants'
 import { PageHeader } from '@/components/common/PageHeader'
@@ -73,7 +73,7 @@ function buildInvoiceText(b, caregiverName, customer) {
     '',
     'BOOKING DETAILS',
     '-'.repeat(56),
-    pad('Booking ID', b.id),
+    pad('Booking ID', b.shortId || formatShortId(b.id)),
     pad('Reference', b.ref || '—'),
     pad('Service', b.service || b.serviceName),
     pad('Care type', b.careType || 'Home Care'),
@@ -112,7 +112,7 @@ function InvoiceSheet({ booking, caregiverName, customer }) {
     { label: 'Service', value: booking.service || booking.serviceName },
     { label: 'Care type', value: booking.careType || 'Home Care' },
     { label: 'Caretaker', value: cgName },
-    { label: 'Booking ID', value: booking.id },
+    { label: 'Booking ID', value: booking.shortId || formatShortId(booking.id) },
     { label: 'Service date', value: formatDate(booking.date || booking.startDateTime, { long: true }) },
     { label: 'Duration', value: `${booking.startTime || '09:00'} · ${formatDuration(booking.hours, { short: true })}` },
     { label: 'Patient', value: `${patient.name || '—'} · ${patient.age || '—'} yrs · ${patient.relation || '—'}` },
@@ -142,7 +142,7 @@ function InvoiceSheet({ booking, caregiverName, customer }) {
           <p className="text-[11px] font-bold uppercase tracking-wider text-faint">Tax invoice</p>
           <p className="mt-0.5 font-display text-xl font-extrabold text-ink">{booking.invoiceNo || booking.id}</p>
           <p className="mt-1 text-xs text-muted">
-            Issued on {formatDate(booking.createdAt, { long: true })} · Booking {booking.id}
+            Issued on {formatDate(booking.createdAt, { long: true })} · Booking {booking.shortId || formatShortId(booking.id)}
           </p>
         </div>
         <div className="flex flex-col items-end gap-2">
@@ -319,7 +319,7 @@ export function InvoicesPage() {
         </div>
       ),
     },
-    { key: 'id', header: 'Booking ID', render: (b) => <span className="text-primary-700">{b.id}</span> },
+    { key: 'id', header: 'Booking ID', render: (b) => <span className="font-semibold text-primary-700" title={b.id}>{b.shortId || formatShortId(b.id)}</span> },
     { key: 'service', header: 'Service' },
     {
       key: 'date',

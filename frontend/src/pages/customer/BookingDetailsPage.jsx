@@ -29,7 +29,7 @@ import { toast } from 'sonner'
 import { useAuth } from '@/context/AuthContext'
 import { useData } from '@/context/DataContext'
 import { useDocumentTitle } from '@/hooks/useUi'
-import { downloadText, formatCurrency, formatDate, formatDateTime, toCSV } from '@/utils/format'
+import { downloadText, formatCurrency, formatDate, formatDateTime, formatShortId, toCSV } from '@/utils/format'
 import { GST_RATE, PLATFORM_COMMISSION, PLATFORM_FEE } from '@/utils/constants'
 import { durationBasis, formatDuration } from '@/utils/duration'
 import { cn } from '@/utils/cn'
@@ -46,6 +46,7 @@ import { ConfirmationDialog } from '@/components/common/ConfirmationDialog'
 import { Modal } from '@/components/common/Modal'
 import { FormField, Input, Select, Textarea } from '@/components/forms/FormField'
 import { CaregiverProfileModal } from '@/components/caregiver/CaregiverProfileModal'
+import { DirectCaregiverPicker } from '@/components/caregiver/DirectCaregiverPicker'
 import {
   bookingService,
   complaintService,
@@ -750,17 +751,19 @@ export function BookingDetailsPage() {
       name: caregiver?.name || 'Care Coordinator',
       roleLabel: caregiver?.qualification || 'Bystander support',
       avatar: caregiver?.photo || '',
-      firstMessage: `Hi, I'm reaching out regarding booking ${booking.id} (${booking.service} on ${formatDate(booking.date)}).`,
+      firstMessage: `Hi, I'm reaching out regarding booking ${booking.shortId || formatShortId(booking.id)} (${booking.service} on ${formatDate(booking.date)}).`,
     })
     navigate(`/customer/messages?thread=${threadId}`)
   }
 
+  const shortBookingId = booking.shortId || formatShortId(booking.id)
+
   return (
     <div className="space-y-6">
-      <Breadcrumbs items={[{ label: 'Bookings', to: '/customer/bookings' }, { label: booking.id }]} />
+      <Breadcrumbs items={[{ label: 'Bookings', to: '/customer/bookings' }, { label: shortBookingId }]} />
 
       <PageHeader
-        title={`Booking ${booking.id}`}
+        title={`Booking ${shortBookingId}`}
         subtitle={`${booking.service} · Ref ${booking.ref}`}
         meta={
           <>
@@ -1031,65 +1034,66 @@ export function BookingDetailsPage() {
                 </CardBody>
               </Card>
             ) : isBroadcastExpired ? (
-              /* Rapido / Uber Style: Search Timed Out — No Caretaker Available Card */
-              <Card className="border-2 border-amber-300/80 bg-gradient-to-br from-amber-50/50 via-white to-white shadow-md overflow-hidden">
-                <div className="h-1.5 w-full bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500" />
-                <CardBody className="p-6 sm:p-8">
-                  <div className="flex flex-col items-center text-center max-w-xl mx-auto space-y-4">
-                    <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 shadow-inner">
-                      <UserX className="h-8 w-8 stroke-[2.2]" />
-                      <span className="absolute -top-1 -right-1 flex h-4 w-4">
-                        <span className="relative inline-flex h-4 w-4 rounded-full bg-amber-500 text-[10px] font-black text-white items-center justify-center">!</span>
-                      </span>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100/80 px-3 py-1 text-xs font-bold text-amber-900">
-                        <Clock className="h-3.5 w-3.5 text-amber-700" />
-                        1-Hour Search Window Elapsed
+              <div className="space-y-6">
+                {/* 1-Hour Broadcast Elapsed Notice */}
+                <Card className="border-2 border-amber-300/80 bg-gradient-to-br from-amber-50/50 via-white to-white shadow-md overflow-hidden">
+                  <div className="h-1.5 w-full bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500" />
+                  <CardBody className="p-6">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                      <div className="flex items-start gap-3.5">
+                        <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 shadow-inner">
+                          <UserX className="h-6 w-6" />
+                        </div>
+                        <div className="space-y-1">
+                          <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100/80 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                            <Clock className="h-3 w-3 text-amber-700" />
+                            1-Hour Search Window Elapsed
+                          </div>
+                          <h3 className="font-display text-lg font-black text-ink">
+                            No Caretaker Accepted Within 1 Hour
+                          </h3>
+                          <p className="text-xs text-slate-600 leading-relaxed">
+                            Select any verified caretaker from the full list below to send your care request directly, or re-broadcast for 1 more hour.
+                          </p>
+                        </div>
                       </div>
-                      <h3 className="font-display text-xl sm:text-2xl font-black text-ink">
-                        No Caretakers Available Nearby
-                      </h3>
-                      <p className="text-sm text-slate-600 leading-relaxed">
-                        We broadcasted your request to verified caregivers in <strong className="text-ink">{booking.city || 'your area'}</strong> for <strong className="text-ink">{booking.serviceName || booking.service}</strong>, but unfortunately none were available to accept within the 1-hour broadcast window.
-                      </p>
-                    </div>
 
-                    <div className="w-full rounded-xl border border-dashed border-amber-200 bg-amber-50/50 p-3.5 text-xs text-amber-900 flex items-center justify-center gap-2">
-                      <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
-                      <span><strong>No charges deducted:</strong> Any escrow authorization for this request remains completely safe.</span>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          icon={RotateCw}
+                          loading={rebroadcasting}
+                          onClick={handleRebroadcast}
+                        >
+                          Re-broadcast (1 Hr)
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="soft"
+                          size="sm"
+                          onClick={() => navigate('/customer/ambulances')}
+                        >
+                          Ambulance Help
+                        </Button>
+                      </div>
                     </div>
+                  </CardBody>
+                </Card>
 
-                    <div className="flex flex-wrap items-center justify-center gap-3 pt-2 w-full">
-                      <Button
-                        type="button"
-                        variant="primary"
-                        icon={RotateCw}
-                        loading={rebroadcasting}
-                        onClick={handleRebroadcast}
-                        className="shadow-sm"
-                      >
-                        Re-broadcast Request (1 Hour)
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => navigate('/customer/caregivers')}
-                      >
-                        Browse Directory
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => navigate('/customer/ambulances')}
-                      >
-                        Ambulance Assistance
-                      </Button>
-                    </div>
-                  </div>
-                </CardBody>
-              </Card>
+                {/* Full Verified Caretaker List to Pick Directly & Send Request */}
+                <DirectCaregiverPicker
+                  booking={booking}
+                  onRequestSent={(updatedBooking) => {
+                    if (updatedBooking) {
+                      setRealBooking(updatedBooking)
+                    } else {
+                      loadBooking()
+                    }
+                  }}
+                />
+              </div>
             ) : (
               /* Live Rapido-style Radar Pulse Search with Countdown Clock */
               <Card className="border border-primary-200 bg-gradient-to-r from-mint-50/60 to-primary-50/30 overflow-hidden shadow-sm">
@@ -1400,6 +1404,11 @@ export function BookingDetailsPage() {
             <CardBody className="space-y-4">
               {caregiver ? (
                 <>
+                  {booking.status === 'Pending' ? (
+                    <div className="rounded-xl border border-primary-200 bg-primary-50/70 px-3 py-2 text-xs font-semibold text-primary-800">
+                      Direct Request Sent — Waiting for Caretaker Confirmation
+                    </div>
+                  ) : null}
                   <div className="flex items-center gap-3.5">
                     <Avatar src={caregiver.photo} name={caregiver.name} size="lg" verified={caregiver.verified} />
                     <div className="min-w-0">
@@ -1521,7 +1530,7 @@ export function BookingDetailsPage() {
         onClose={() => setCancelOpen(false)}
         onConfirm={handleCancelBooking}
         title="Cancel this booking?"
-        message={`You are about to cancel ${booking.id} (${booking.service}) on ${formatDate(booking.date, { long: true })}. Cancellations within 4 hours of the start time may attract a fee.`}
+        message={`You are about to cancel ${shortBookingId} (${booking.service}) on ${formatDate(booking.date, { long: true })}. Cancellations within 4 hours of the start time may attract a fee.`}
         confirmLabel="Yes, cancel booking"
         cancelLabel="Keep booking"
       />
@@ -1726,7 +1735,7 @@ export function BookingDetailsPage() {
         open={complaintOpen}
         onClose={() => setComplaintOpen(false)}
         title="Raise a complaint"
-        subtitle={`Related to booking ${booking.id}`}
+        subtitle={`Related to booking ${shortBookingId}`}
         size="md"
         footer={
           <div className="flex justify-end gap-2">

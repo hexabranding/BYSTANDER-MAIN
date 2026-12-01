@@ -20,7 +20,7 @@ import {
 import { cn } from '@/utils/cn'
 import { useDebouncedValue, useDocumentTitle } from '@/hooks/useUi'
 import { usePagination } from '@/hooks/usePagination'
-import { formatDate, formatCurrency, maskEmail, maskPhone } from '@/utils/format'
+import { formatDate, formatCurrency, formatShortId, maskEmail, maskPhone } from '@/utils/format'
 import { formatDuration } from '@/utils/duration'
 import { adminService } from '@/services/adminService'
 import { bookingService } from '@/services/bookingService'
@@ -649,8 +649,8 @@ export function CustomersPage() {
                             <CalendarDays className="h-4.5 w-4.5" size={18} />
                           </span>
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-bold text-ink">
-                              {b.id} · {b.service}
+                            <p className="truncate text-sm font-bold text-ink" title={b.id}>
+                              {b.shortId || formatShortId(b.id)} · {b.service}
                             </p>
                             <p className="mt-0.5 text-xs text-muted">
                               {formatDate(b.date, { long: true })} · {b.startTime} · {formatDuration(b.hours, { short: true })}

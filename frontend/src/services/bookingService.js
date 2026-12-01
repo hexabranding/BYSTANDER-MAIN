@@ -83,6 +83,21 @@ export const selectCaregiver = async (id, caregiverId) => {
 }
 
 /**
+ * Customer selects any verified caretaker directly (e.g. after 1-hour broadcast expiry)
+ * and sends the booking request to that caretaker for confirmation.
+ * @param {string} id - Booking ObjectId
+ * @param {string} caregiverId - Target CaregiverProfile or User ObjectId
+ * @returns {Promise<Object>} Updated and adapted booking
+ */
+export const requestCaregiver = async (id, caregiverId) => {
+  if (!id) throw new Error('Booking ID is required')
+  if (!caregiverId) throw new Error('Caregiver ID is required')
+  const response = await apiClient.patch(`/bookings/${id}/request-caregiver`, { caregiverId })
+  const rawBooking = response?.data || response
+  return adaptBooking(rawBooking)
+}
+
+/**
  * Caregiver or admin declines a pending booking request.
  * @param {string} id - Booking ObjectId
  * @param {string} [reason=''] - Rejection reason
@@ -214,6 +229,7 @@ export const bookingService = {
   getBookingById,
   acceptBooking,
   selectCaregiver,
+  requestCaregiver,
   rebroadcastBooking,
   rejectBooking,
   cancelBooking,

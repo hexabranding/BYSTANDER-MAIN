@@ -1,7 +1,7 @@
 import { CalendarDays, Clock, MapPin, User } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { cn } from '@/utils/cn'
-import { formatDate, formatCurrency } from '@/utils/format'
+import { formatDate, formatCurrency, formatShortId } from '@/utils/format'
 import { formatDuration } from '@/utils/duration'
 import { StatusBadge } from '@/components/common/StatusBadge'
 
@@ -16,8 +16,12 @@ export function BookingCard({ booking, caregiverName, customerName, to, actions,
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <Link to={to} className="font-display text-sm font-bold uppercase tracking-wide text-primary-700 hover:underline">
-              #{booking.id}
+            <Link
+              to={to}
+              title={booking.id}
+              className="font-display text-sm font-bold uppercase tracking-wide text-primary-700 hover:underline"
+            >
+              #{booking.shortId || formatShortId(booking.id)}
             </Link>
             <StatusBadge status={booking.status} size="sm" />
           </div>

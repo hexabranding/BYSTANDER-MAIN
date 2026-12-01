@@ -243,6 +243,21 @@ export const onCaregiverSelected = (callback) => {
   };
 };
 
+/**
+ * Listen for real-time SOS incident creation, assignment, timeline, or resolution events.
+ * @param {Function} callback
+ * @returns {Function} Unsubscribe function
+ */
+export const onSosUpdated = (callback) => {
+  const s = socket || initSocketConnection();
+  if (!s || typeof callback !== 'function') return () => {};
+
+  s.on('sos:updated', callback);
+  return () => {
+    s.off('sos:updated', callback);
+  };
+};
+
 export default {
   initSocketConnection,
   getSocket,
@@ -258,5 +273,6 @@ export default {
   onNewNotification,
   onApplicantAdded,
   onCaregiverSelected,
+  onSosUpdated,
 };
 

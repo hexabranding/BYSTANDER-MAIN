@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CalendarDays, ClipboardList, CreditCard, Eye, MessageSquare, Plus, SearchX, Star } from 'lucide-react'
+import { AlertCircle, CalendarDays, ClipboardList, CreditCard, Eye, MessageSquare, Plus, SearchX, ShieldCheck, Star } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/context/AuthContext'
 import { useData } from '@/context/DataContext'
@@ -15,11 +15,12 @@ import { DataTable } from '@/components/common/DataTable'
 import { Pagination } from '@/components/common/Pagination'
 import { StatusBadge } from '@/components/common/StatusBadge'
 import { BookingCard } from '@/components/booking/BookingCard'
+import { BookingPaymentModal } from '@/components/booking/BookingPaymentModal'
 import { Button } from '@/components/common/Button'
 import { Chip } from '@/components/common/Tabs'
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/common/States'
 import { RatingModal } from '@/components/booking/RatingModal'
-import { bookingService, reviewService, financeService, isMongoObjectId } from '@/services'
+import { bookingService, reviewService, isMongoObjectId } from '@/services'
 
 const STATUS_TABS = ['All', 'Pending', 'Confirmed', 'In Progress', 'Completed', 'Cancelled', 'Expired']
 const PHASES = ['All', 'Current', 'Upcoming', 'Previous']
@@ -52,6 +53,8 @@ export function BookingsPage() {
   const [search, setSearch] = useState('')
   const [phase, setPhase] = useState('All')
   const [status, setStatus] = useState('All')
+  const [onlyUnpaid, setOnlyUnpaid] = useState(false)
+  const [payTarget, setPayTarget] = useState(null)
   const [rateTarget, setRateTarget] = useState(null)
   const [isMandatoryRating, setIsMandatoryRating] = useState(false)
   const debouncedSearch = useDebouncedValue(search)
@@ -94,11 +97,27 @@ export function BookingsPage() {
     return c
   }, [myBookings])
 
+  const canPay = (b) =>
+    !['Cancelled', 'Expired', 'Rejected'].includes(b.status) &&
+    !['Paid', 'Settled', 'Released', 'Escrow Held', 'Refunded', 'Cancelled'].includes(b.paymentStatus)
+  const canRate = (b) =>
+    b.status === 'Completed' &&
+    ['Paid', 'Released', 'Settled'].includes(b.paymentStatus) &&
+    !b.customerRating &&
+    Boolean(b.caregiverId)
+
+  const unpaidBookings = useMemo(() => myBookings.filter(canPay), [myBookings])
+  const unpaidTotal = useMemo(
+    () => unpaidBookings.reduce((sum, b) => sum + (Number(b.total) || 0), 0),
+    [unpaidBookings],
+  )
+
   const filtered = useMemo(() => {
     const q = debouncedSearch.trim().toLowerCase()
     return myBookings.filter((b) => {
       const matchesPhase = phase === 'All' || phaseOf(b) === phase
       const matchesStatus = status === 'All' || b.status === status
+      const matchesUnpaid = !onlyUnpaid || canPay(b)
       const matchesSearch =
         !q ||
         b.id.toLowerCase().includes(q) ||
@@ -106,87 +125,36 @@ export function BookingsPage() {
         b.ref?.toLowerCase().includes(q) ||
         b.service.toLowerCase().includes(q) ||
         b.patient?.name?.toLowerCase().includes(q)
-      return matchesPhase && matchesStatus && matchesSearch
+      return matchesPhase && matchesStatus && matchesUnpaid && matchesSearch
     })
-  }, [myBookings, debouncedSearch, phase, status])
+  }, [myBookings, debouncedSearch, phase, status, onlyUnpaid])
 
   const { page, totalPages, totalItems, pageItems, goto } = usePagination(filtered, 6)
   useEffect(() => {
     goto(1)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearch, phase, status])
+  }, [debouncedSearch, phase, status, onlyUnpaid])
 
-  const canPay = (b) =>
-    b.status === 'Completed' &&
-    !['Paid', 'Settled', 'Refunded'].includes(b.paymentStatus)
-  const canRate = (b) =>
-    b.status === 'Completed' &&
-    ['Paid', 'Released', 'Settled'].includes(b.paymentStatus) &&
-    !b.customerRating &&
-    Boolean(b.caregiverId)
-
-  const handlePay = async (b) => {
-    const targetBookingId = b.dbId || b.id
-    if (isMongoObjectId(targetBookingId)) {
-      try {
-        await financeService.loadRazorpayScript()
-        const orderRes = await financeService.createPaymentOrder(targetBookingId)
-
-        if (typeof window !== 'undefined' && window.Razorpay && orderRes?.order?.id) {
-          const rzp = new window.Razorpay({
-            key: orderRes.order?.keyId || orderRes.keyId || 'rzp_test_bystander_sandbox',
-            amount: orderRes.order?.amount,
-            currency: orderRes.order?.currency || 'INR',
-            name: 'Bystander Healthcare',
-            description: `Shift Payment for #${b.shortId || formatShortId(b.id)} (Test Mode)`,
-            order_id: orderRes.order?.id,
-            theme: { color: '#06263B' },
-            handler: async function (response) {
-              try {
-                await financeService.verifyPaymentSignature({
-                  bookingId: targetBookingId,
-                  razorpay_order_id: response.razorpay_order_id,
-                  razorpay_payment_id: response.razorpay_payment_id,
-                  razorpay_signature: response.razorpay_signature,
-                })
-              } catch (_) {}
-              const isSettled = b.status === 'Completed'
-              updateBooking(b.id, { paymentStatus: isSettled ? 'Paid' : 'Escrow Held' })
-              toast.success(isSettled ? 'Payment Settled via Razorpay' : 'Payment secured in Razorpay (Test Mode)', {
-                description: isSettled
-                  ? `Tx: ${response.razorpay_payment_id}. Caretaker payout credited.`
-                  : `Tx: ${response.razorpay_payment_id}. Funds locked until shift completion.`,
-              })
-              if (isSettled && !b.customerRating) {
-                setRateTarget(b)
-                setIsMandatoryRating(true)
-              }
-            },
-          })
-          rzp.open()
-          return
-        }
-
-        await financeService.simulateBookingPayment(targetBookingId, {
-          status: 'SIMULATED_ESCROW_HELD',
-        })
-      } catch (err) {
-        console.warn('[Razorpay Order Fallback]', err.message)
-      }
-    }
-    updateBooking(b.id, { paymentStatus: 'Escrow Held' })
-    const tx = addTransaction({
-      bookingId: b.id,
-      ref: b.ref,
+  const handlePaymentSuccess = async ({ booking: paidBooking, paymentStatus, methodLabel, txId }) => {
+    const customerId = user?.id
+    updateBooking(paidBooking.id, { paymentStatus })
+    addTransaction({
+      bookingId: paidBooking.id,
+      ref: paidBooking.ref,
       customerId,
-      caregiverId: b.caregiverId,
-      amount: b.total,
-      status: 'Escrow Held',
-      method: 'UPI / Net Banking',
+      caregiverId: paidBooking.caregiverId,
+      amount: paidBooking.total,
+      status: paymentStatus,
+      method: methodLabel || 'UPI / Net Banking',
     })
-    toast.success('Payment secured in simulated escrow', {
-      description: `${formatCurrency(b.total)} held in simulated escrow for ${b.shortId || formatShortId(b.id)}. Tx ${tx.id}.`,
-    })
+    await fetchBookings()
+    if (paidBooking.status === 'Completed' && !paidBooking.customerRating && paidBooking.caregiverId && !txId) {
+      setRateTarget({ ...paidBooking, paymentStatus })
+      setIsMandatoryRating(true)
+    } else if (paidBooking.status === 'Completed' && !paidBooking.customerRating && paidBooking.caregiverId) {
+      setRateTarget({ ...paidBooking, paymentStatus })
+      setIsMandatoryRating(true)
+    }
   }
 
   const handleSubmitRating = async (b, { criteria, average, comment }) => {
@@ -282,6 +250,11 @@ export function BookingsPage() {
       render: (b) => <span className="font-semibold tabular-nums text-ink">{formatCurrency(b.total)}</span>,
     },
     {
+      key: 'paymentStatus',
+      header: 'Payment',
+      render: (b) => <StatusBadge status={b.paymentStatus} size="sm" />,
+    },
+    {
       key: 'status',
       header: 'Status',
       render: (b) => <StatusBadge status={b.status} size="sm" />,
@@ -294,8 +267,8 @@ export function BookingsPage() {
       render: (b) => (
         <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
           {canPay(b) ? (
-            <Button size="xs" variant="success" icon={CreditCard} onClick={() => handlePay(b)}>
-              Pay
+            <Button size="xs" variant="success" icon={CreditCard} onClick={() => setPayTarget(b)}>
+              Pay Now
             </Button>
           ) : null}
           {canRate(b) ? (
@@ -318,7 +291,7 @@ export function BookingsPage() {
 
   const rows = pageItems.map((b) => ({ ...b, caregiverName: caregiverName(b.caregiverId) }))
 
-  const hasFilters = Boolean(search) || phase !== 'All' || status !== 'All'
+  const hasFilters = Boolean(search) || phase !== 'All' || status !== 'All' || onlyUnpaid
 
   return (
     <div className="space-y-6">
@@ -332,12 +305,53 @@ export function BookingsPage() {
         }
       />
 
+      {unpaidBookings.length > 0 ? (
+        <div className="flex flex-col gap-3 rounded-2xl border border-warning-300 bg-warning-50/80 p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-warning-500 text-white">
+              <AlertCircle className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="font-display text-sm font-bold text-warning-900">
+                {unpaidBookings.length} {unpaidBookings.length === 1 ? 'Service' : 'Services'} with Payment Pending ·{' '}
+                {formatCurrency(unpaidTotal)}
+              </p>
+              <p className="mt-0.5 text-xs text-warning-800">
+                Complete payment using UPI, Card, or Net Banking for unpaid services below.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              size="xs"
+              variant={onlyUnpaid ? 'primary' : 'outline'}
+              onClick={() => setOnlyUnpaid((v) => !v)}
+            >
+              {onlyUnpaid ? 'Show all' : `Filter Payment Pending (${unpaidBookings.length})`}
+            </Button>
+            <Button
+              size="xs"
+              variant="success"
+              icon={ShieldCheck}
+              onClick={() => setPayTarget(unpaidBookings[0])}
+            >
+              Pay {unpaidBookings[0].shortId || formatShortId(unpaidBookings[0].id)} ({formatCurrency(unpaidBookings[0].total)})
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by time period">
         {PHASES.map((p) => (
-          <Chip key={p} selected={phase === p} onClick={() => setPhase(p)}>
+          <Chip key={p} selected={phase === p && !onlyUnpaid} onClick={() => { setOnlyUnpaid(false); setPhase(p) }}>
             {`${p} · ${counts[p]}`}
           </Chip>
         ))}
+        {unpaidBookings.length > 0 ? (
+          <Chip selected={onlyUnpaid} onClick={() => setOnlyUnpaid((v) => !v)}>
+            {`Payment Pending · ${unpaidBookings.length}`}
+          </Chip>
+        ) : null}
       </div>
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -387,6 +401,7 @@ export function BookingsPage() {
                     setSearch('')
                     setPhase('All')
                     setStatus('All')
+                    setOnlyUnpaid(false)
                   }}
                 >
                   Clear filters
@@ -418,8 +433,30 @@ export function BookingsPage() {
               <BookingCard
                 key={b.id}
                 booking={b}
-                caregiverName={caregiverName(b.caregiverId)}
+                caregiverName={caregiverName(b.caregiverId, b)}
                 to={`/customer/bookings/${b.id}`}
+                actions={
+                  <>
+                    {canPay(b) ? (
+                      <Button size="xs" variant="success" icon={CreditCard} onClick={() => setPayTarget(b)}>
+                        Pay Now
+                      </Button>
+                    ) : null}
+                    {canRate(b) ? (
+                      <Button size="xs" variant="warning" icon={Star} onClick={() => setRateTarget(b)}>
+                        Rate
+                      </Button>
+                    ) : null}
+                    {b.status !== 'Cancelled' ? (
+                      <Button size="xs" variant="info" icon={MessageSquare} onClick={() => handleMessage(b)}>
+                        Message
+                      </Button>
+                    ) : null}
+                    <Button size="xs" variant="soft" icon={Eye} onClick={() => navigate(`/customer/bookings/${b.id}`)}>
+                      View
+                    </Button>
+                  </>
+                }
               />
             ))}
           </div>
@@ -427,6 +464,16 @@ export function BookingsPage() {
           <Pagination page={page} totalPages={totalPages} onPageChange={goto} totalItems={totalItems} />
         </>
       )}
+
+      <BookingPaymentModal
+        open={Boolean(payTarget)}
+        onClose={() => setPayTarget(null)}
+        booking={payTarget}
+        customerName={user?.name}
+        customerEmail={user?.email}
+        customerPhone={user?.phone}
+        onPaymentSuccess={handlePaymentSuccess}
+      />
 
       <RatingModal
         open={Boolean(rateTarget)}

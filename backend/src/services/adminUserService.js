@@ -104,6 +104,34 @@ export const getCustomers = async (query = {}) => {
               $cond: [{ $ne: ['$status', 'cancelled'] }, '$totalAmount', 0],
             },
           },
+          pendingPaymentCount: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $not: [{ $in: ['$status', ['cancelled', 'rejected', 'expired']] }] },
+                    { $in: [{ $ifNull: ['$paymentStatus', 'unpaid'] }, ['unpaid', 'pending']] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
+          pendingPaymentAmount: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $not: [{ $in: ['$status', ['cancelled', 'rejected', 'expired']] }] },
+                    { $in: [{ $ifNull: ['$paymentStatus', 'unpaid'] }, ['unpaid', 'pending']] },
+                  ],
+                },
+                '$totalAmount',
+                0,
+              ],
+            },
+          },
         },
       },
     ]),
@@ -147,6 +175,8 @@ export const getCustomers = async (query = {}) => {
       } : null,
       totalBookings: b?.totalBookings ?? p?.totalBookings ?? 0,
       totalSpent: b?.totalSpent ?? p?.totalSpent ?? 0,
+      pendingPaymentCount: b?.pendingPaymentCount ?? 0,
+      pendingPaymentAmount: b?.pendingPaymentAmount ?? 0,
     };
   });
 

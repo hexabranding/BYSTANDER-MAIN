@@ -13,10 +13,10 @@ import {
 import { toast } from 'sonner'
 import { Modal } from '@/components/common/Modal'
 import { Button } from '@/components/common/Button'
-import { StatusBadge } from '@/components/common/StatusBadge'
+import { SosIncidentOverview, SosTimelineList } from '@/components/common/SosIncidentDetails'
 import { useAuth } from '@/context/AuthContext'
 import { useData } from '@/context/DataContext'
-import { formatDate, formatDateTime } from '@/utils/format'
+import { copyPhoneToClipboard, formatDate, formatShortId, formatTelHref } from '@/utils/format'
 import { sosService, bookingService, isMongoObjectId } from '@/services'
 import { onSosUpdated } from '@/services/socket'
 
@@ -24,12 +24,6 @@ const ELIGIBLE_STATUS_PRIORITY = {
   'In Progress': 1,
   Confirmed: 2,
   Pending: 3,
-}
-
-const getStatusBadgeValue = (status) => {
-  if (status === 'Resolved' || status === 'False Alarm') return 'Completed'
-  if (status === 'Under Investigation') return 'In Progress'
-  return 'Critical'
 }
 
 /**
@@ -98,6 +92,7 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
   const [opening, setOpening] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [activeAlert, setActiveAlert] = useState(null)
+  const [recentIncidents, setRecentIncidents] = useState([])
   const [eligibleBookings, setEligibleBookings] = useState([])
   const [resolvedBookingId, setResolvedBookingId] = useState(explicitBookingId || '')
   const [emergencyNote, setEmergencyNote] = useState('')
@@ -108,11 +103,13 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
   const refreshActiveSos = useCallback(async () => {
     if (!user) {
       setActiveAlert(null)
+      setRecentIncidents([])
       return null
     }
     try {
       const res = await sosService.getSosIncidents({ limit: 10 })
       const list = res.incidents || []
+      setRecentIncidents(list)
       const open = list.find((i) => i.status === 'Open' || i.status === 'Under Investigation')
       const nextAlert = open || list[0] || null
       setActiveAlert(nextAlert)
@@ -120,6 +117,7 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
     } catch {
       if (Array.isArray(localSosList) && localSosList.length > 0) {
         const raisedByMe = localSosList.filter((s) => s.raisedBy === user?.name)
+        setRecentIncidents(raisedByMe)
         const open = raisedByMe.find((s) => s.status === 'Open' || s.status === 'Under Investigation')
         const nextAlert = open || null
         setActiveAlert(nextAlert)
@@ -135,13 +133,39 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
 
   useEffect(() => {
     if (!user) return undefined
-    const unsubscribe = onSosUpdated(() => {
+    const unsubscribe = onSosUpdated((payload) => {
       refreshActiveSos()
+      if (payload?.action && payload.action !== 'raised') {
+        const refLabel = payload.incidentNumber || 'Emergency SOS'
+        const desc =
+          payload.resolutionNotes ||
+          payload.latestNotes ||
+          (payload.status ? `Status updated to ${payload.status}` : 'Operations Desk posted a new update.')
+        toast.info(`SOS Update · ${refLabel}`, {
+          description: desc,
+          action: {
+            label: 'View Updates',
+            onClick: () => setStatusOpen(true),
+          },
+        })
+      }
     })
     return () => {
       if (typeof unsubscribe === 'function') unsubscribe()
     }
   }, [user, refreshActiveSos])
+
+  const hasOpenAlert = Boolean(
+    activeAlert && (activeAlert.status === 'Open' || activeAlert.status === 'Under Investigation'),
+  )
+
+  useEffect(() => {
+    if (!user || (!hasOpenAlert && !statusOpen)) return undefined
+    const timer = setInterval(() => {
+      refreshActiveSos()
+    }, 15000)
+    return () => clearInterval(timer)
+  }, [user, hasOpenAlert, statusOpen, refreshActiveSos])
 
   const loadEligibleBookings = async () => {
     const match = location.pathname.match(/\/bookings\/([a-f0-9]{24})/i)
@@ -285,8 +309,6 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
     }
   }
 
-  const hasOpenAlert = activeAlert && (activeAlert.status === 'Open' || activeAlert.status === 'Under Investigation')
-
   return (
     <>
       <button
@@ -295,11 +317,11 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
         disabled={opening}
         className={
           className ||
-          'fixed right-4 bottom-20 z-40 inline-flex items-center gap-2 rounded-full bg-danger-600 px-4 py-3 text-sm font-bold text-white shadow-[0_14px_30px_-10px_rgba(220,38,38,0.8)] transition hover:scale-105 hover:bg-danger-700 sm:right-6 sm:bottom-6'
+          'fixed right-4 bottom-20 z-40 inline-flex items-center gap-2 rounded-full bg-danger-600 px-4 py-3 text-sm font-bold text-white shadow-[0_14px_30px_-10px_rgba(220,38,38,0.8)] transition hover:scale-105 hover:bg-danger-700 active:scale-95 focus:outline-none focus-visible:ring-4 focus-visible:ring-danger-500/40 sm:right-6 sm:bottom-6'
         }
         aria-label={hasOpenAlert ? 'View active SOS incident status' : 'Raise SOS emergency alert'}
       >
-        <Siren className="h-4 w-4" />
+        <Siren className="h-4 w-4 shrink-0" />
         <span>{opening ? 'Checking…' : hasOpenAlert ? 'SOS Active' : 'SOS'}</span>
         {hasOpenAlert ? (
           <span className="absolute -top-1 -right-1 h-3 w-3 animate-ping rounded-full bg-white" aria-hidden="true" />
@@ -315,27 +337,59 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
         size="md"
         footer={
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="ghost" onClick={() => setConfirmOpen(false)} disabled={sending}>
+            <Button
+              variant="ghost"
+              className="w-full sm:w-auto"
+              onClick={() => setConfirmOpen(false)}
+              disabled={sending}
+            >
               Cancel
             </Button>
             <Button
+              type="submit"
+              form="sos-raise-form"
               variant="danger"
               icon={Siren}
               loading={sending}
-              onClick={handleTrigger}
+              className="w-full sm:w-auto"
             >
               {sending ? 'Raising SOS…' : 'Yes, raise SOS'}
             </Button>
           </div>
         }
       >
-        <form onSubmit={handleTrigger} className="space-y-4">
+        <form id="sos-raise-form" onSubmit={handleTrigger} className="space-y-4">
           <div className="flex items-start gap-3 rounded-xl border border-danger-200 bg-danger-50 p-3.5 text-danger-800">
             <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-danger-600" />
-            <p className="text-xs leading-relaxed">
+            <p className="min-w-0 flex-1 text-xs leading-relaxed">
               This alerts our on-call operations desk, shares your current GPS location (if permitted), and logs a high-priority safety incident on your booking.
             </p>
           </div>
+
+          {activeAlert ? (
+            <div className="flex flex-col gap-2.5 rounded-xl border border-primary-200 bg-primary-50/70 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-ink">
+                  Previous SOS · {activeAlert.incidentNumber} ({activeAlert.status})
+                </p>
+                <p className="mt-0.5 truncate text-[11px] text-muted">
+                  {activeAlert.resolution?.resolutionNotes || activeAlert.summary || 'View Operations Desk timeline & updates'}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="soft"
+                size="xs"
+                className="w-full shrink-0 sm:w-auto"
+                onClick={() => {
+                  setConfirmOpen(false)
+                  setStatusOpen(true)
+                }}
+              >
+                View Updates
+              </Button>
+            </div>
+          ) : null}
 
           {eligibleBookings.length > 0 ? (
             <div>
@@ -346,11 +400,11 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
                 id="sos-booking-select"
                 value={resolvedBookingId}
                 onChange={(e) => setResolvedBookingId(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm font-medium text-ink focus:border-primary-500 focus:outline-none"
+                className="mt-1.5 w-full min-w-0 max-w-full truncate rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm font-medium text-ink shadow-xs transition focus:border-danger-500 focus:ring-2 focus:ring-danger-500/15 focus:outline-none"
               >
                 {eligibleBookings.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.ref || `#${b.id.slice(-6)}`} · {b.service} ({b.status} · {formatDate(b.date)})
+                    {b.shortId || formatShortId(b.id)} · {b.service} ({b.status} · {formatDate(b.date)})
                   </option>
                 ))}
               </select>
@@ -368,7 +422,7 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
               onChange={(e) => setEmergencyNote(e.target.value)}
               placeholder="e.g. Patient needs urgent medical support, caretaker unresponsive, or safety concern…"
               maxLength={500}
-              className="mt-1.5 w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-faint focus:border-danger-500 focus:outline-none"
+              className="mt-1.5 w-full min-w-0 rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm text-ink shadow-xs transition placeholder:text-faint focus:border-danger-500 focus:ring-2 focus:ring-danger-500/15 focus:outline-none"
             />
           </div>
         </form>
@@ -383,12 +437,13 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
         size="md"
         footer={
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="ghost" onClick={() => setNoBookingOpen(false)}>
+            <Button variant="ghost" className="w-full sm:w-auto" onClick={() => setNoBookingOpen(false)}>
               Understood
             </Button>
             <Button
               variant="danger"
               icon={Siren}
+              className="w-full sm:w-auto"
               onClick={() => {
                 setNoBookingOpen(false)
                 navigate(user?.role === 'caregiver' ? '/caregiver/ambulances' : '/customer/ambulances')
@@ -426,29 +481,38 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
         subtitle={activeAlert ? `Incident ${activeAlert.incidentNumber || activeAlert.id}` : 'No alert raised yet'}
         size="lg"
         footer={
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <Button
               variant="soft"
               icon={RefreshCw}
               loading={refreshing}
+              className="w-full sm:w-auto"
               onClick={handleRefreshStatus}
             >
               Refresh status
             </Button>
-            <div className="flex flex-col-reverse gap-2 sm:flex-row">
-              <Button variant="ghost" onClick={() => setStatusOpen(false)}>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap">
+              <Button variant="ghost" className="w-full sm:w-auto" onClick={() => setStatusOpen(false)}>
                 Close
               </Button>
               <Button
                 variant="outline"
                 icon={Phone}
-                href="tel:+912248901100"
+                className="w-full sm:w-auto"
+                href={formatTelHref('+912248901100')}
+                onClick={() => {
+                  copyPhoneToClipboard('+912248901100')
+                  toast.success('Calling Bystander Helpline: +91 22 4890 1100', {
+                    description: 'Opening dialer & copied helpline number to clipboard.',
+                  })
+                }}
               >
                 Call Helpline
               </Button>
               <Button
                 variant="danger"
                 icon={Siren}
+                className="w-full sm:w-auto"
                 onClick={() => {
                   setStatusOpen(false)
                   navigate(user?.role === 'caregiver' ? '/caregiver/ambulances' : '/customer/ambulances')
@@ -462,33 +526,26 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
       >
         {activeAlert ? (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-200 bg-danger-50 px-4 py-3">
-              <div className="flex items-center gap-2.5">
-                <span className="grid h-9 w-9 place-items-center rounded-lg bg-danger-600 text-white">
-                  <ShieldAlert className="h-4.5 w-4.5" />
-                </span>
-                <div>
-                  <p className="text-sm font-bold text-danger-700">
-                    {activeAlert.status === 'Resolved'
-                      ? 'Incident Resolved'
-                      : activeAlert.status === 'False Alarm'
-                      ? 'Closed as False Alarm'
-                      : activeAlert.status === 'Under Investigation'
-                      ? 'Under Investigation — Operations Desk Engaged'
-                      : 'Incident Active — Operations Desk Alerted'}
-                  </p>
-                  <p className="text-xs text-danger-600">
-                    {activeAlert.serviceName ? `${activeAlert.serviceName} · ` : ''}
-                    Reported {formatDateTime(activeAlert.reportedAt || activeAlert.createdAt)}
-                  </p>
-                </div>
+            {recentIncidents.length > 1 ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {recentIncidents.slice(0, 4).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveAlert(item)}
+                    className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                      item.id === activeAlert.id
+                        ? 'border-primary-600 bg-primary-50 text-primary-800'
+                        : 'border-line bg-white text-muted hover:text-ink'
+                    }`}
+                  >
+                    {item.incidentNumber} · {item.status}
+                  </button>
+                ))}
               </div>
-              <StatusBadge
-                status={getStatusBadgeValue(activeAlert.status)}
-                size="sm"
-                dot={false}
-              />
-            </div>
+            ) : null}
+
+            <SosIncidentOverview incident={activeAlert} />
 
             {hasOpenAlert ? (
               <form onSubmit={handleSendTimelineNote} className="flex flex-col gap-2 sm:flex-row">
@@ -498,7 +555,7 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
                   onChange={(e) => setTimelineNote(e.target.value)}
                   placeholder="Send a live update to the operations desk…"
                   maxLength={300}
-                  className="flex-1 rounded-xl border border-line bg-white px-3.5 py-2 text-sm text-ink placeholder:text-faint focus:border-primary-500 focus:outline-none"
+                  className="w-full min-w-0 flex-1 rounded-xl border border-line bg-white px-3.5 py-2 text-sm text-ink shadow-xs transition placeholder:text-faint focus:border-primary-500 focus:ring-2 focus:ring-primary-500/15 focus:outline-none"
                 />
                 <Button
                   type="submit"
@@ -507,6 +564,7 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
                   icon={Send}
                   loading={sendingNote}
                   disabled={timelineNote.trim().length < 3}
+                  className="w-full shrink-0 sm:w-auto"
                 >
                   Send update
                 </Button>
@@ -514,30 +572,30 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
             ) : null}
 
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-line bg-slate-50 p-3.5">
+              <div className="min-w-0 rounded-xl border border-line bg-slate-50 p-3.5">
                 <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-faint">
-                  <MapPin className="h-3.5 w-3.5" /> Location
+                  <MapPin className="h-3.5 w-3.5 shrink-0" /> Location
                 </p>
-                <p className="mt-1.5 text-sm font-semibold text-ink">
+                <p className="mt-1.5 break-words text-sm font-semibold text-ink">
                   {activeAlert.location?.label || 'Location not shared'}
                 </p>
-                <p className="text-xs tabular-nums text-muted">
+                <p className="break-words text-xs tabular-nums text-muted">
                   {activeAlert.location?.latitude && activeAlert.location?.longitude
                     ? `${activeAlert.location.latitude}, ${activeAlert.location.longitude}`
                     : 'Coordinates omitted (permission denied or unavailable)'}
                 </p>
               </div>
 
-              <div className="rounded-xl border border-line bg-slate-50 p-3.5">
+              <div className="min-w-0 rounded-xl border border-line bg-slate-50 p-3.5">
                 <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-faint">
-                  <Siren className="h-3.5 w-3.5" /> External Dispatch Status
+                  <Siren className="h-3.5 w-3.5 shrink-0" /> External Dispatch Status
                 </p>
-                <p className="mt-1.5 text-sm font-semibold text-ink">
+                <p className="mt-1.5 break-words text-sm font-semibold text-ink">
                   {activeAlert.emergencyContactNotification?.status === 'not_configured'
                     ? 'Not Configured (In-App Only)'
                     : activeAlert.emergencyContactNotification?.status || 'Not Configured'}
                 </p>
-                <p className="text-xs text-muted">
+                <p className="break-words text-xs leading-relaxed text-muted">
                   {activeAlert.emergencyContactNotification?.notes ||
                     'Automated telephony/SMS emergency dispatch provider is not configured in this environment.'}
                 </p>
@@ -545,25 +603,10 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
             </div>
 
             <div>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-faint">Audit timeline</p>
-              <ol className="mt-2 space-y-2.5 border-l-2 border-line pl-4">
-                {(activeAlert.timeline || []).map((entry, index) => (
-                  <li key={`${entry.at || entry.id}-${index}`} className="relative">
-                    <span
-                      className="absolute -left-[22px] top-1.5 h-2.5 w-2.5 rounded-full ring-4 ring-white"
-                      style={{
-                        background:
-                          index === (activeAlert.timeline.length - 1) ? '#0F766E' : '#94A3B8',
-                      }}
-                      aria-hidden="true"
-                    />
-                    <p className="text-sm font-semibold text-ink">{entry.action}</p>
-                    <p className="text-xs text-muted">
-                      {formatDateTime(entry.at)} · {entry.by} {entry.notes ? `— ${entry.notes}` : ''}
-                    </p>
-                  </li>
-                ))}
-              </ol>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-faint">
+                Audit timeline & Admin updates
+              </p>
+              <SosTimelineList timeline={activeAlert.timeline || []} />
             </div>
 
             <div className="flex items-start gap-2.5 rounded-xl border border-line bg-slate-50 px-3.5 py-3 text-xs leading-relaxed text-muted">

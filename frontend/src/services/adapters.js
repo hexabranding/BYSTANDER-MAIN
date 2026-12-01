@@ -612,19 +612,17 @@ export const adaptBooking = (raw) => {
     currency: raw.currency || 'INR',
     status: normalizedStatus,
     rawStatus: raw.status || normalizedStatus.toLowerCase(),
-    paymentStatus:
-      raw.paymentStatus
-        ? (['released', 'settled', 'paid'].includes(String(raw.paymentStatus).toLowerCase())
-            ? 'Paid'
-            : String(raw.paymentStatus).toLowerCase() === 'escrow_held'
-              ? 'Escrow Held'
-              : ['refunded', 'cancelled'].includes(String(raw.paymentStatus).toLowerCase()) || normalizedStatus === 'Cancelled'
-                ? 'Cancelled'
-                : 'Pending')
-        : (normalizedStatus === 'Cancelled' ? 'Cancelled' : 'Pending'),
+    paymentStatus: (() => {
+      const ps = String(raw.paymentStatus || '').toLowerCase().trim()
+      if (['released', 'settled', 'paid'].includes(ps)) return 'Paid'
+      if (ps === 'escrow_held' || ps === 'escrow held') return 'Escrow Held'
+      if (ps === 'refunded') return 'Refunded'
+      if (ps === 'cancelled' || ['Cancelled', 'Rejected', 'Expired'].includes(normalizedStatus)) return 'Cancelled'
+      return 'Payment Pending'
+    })(),
     isPaymentDue:
-      normalizedStatus === 'Completed' &&
-      !['released', 'settled', 'paid', 'escrow_held'].includes(String(raw.paymentStatus || '').toLowerCase()),
+      !['Cancelled', 'Rejected', 'Expired'].includes(normalizedStatus) &&
+      !['released', 'settled', 'paid', 'escrow_held', 'refunded', 'cancelled'].includes(String(raw.paymentStatus || '').toLowerCase()),
     isUrgent: Boolean(
       raw.isUrgent ||
       String(raw.patientDetails?.specialInstructions || '').toUpperCase().includes('URGENT') ||
@@ -792,7 +790,8 @@ export const adaptNotification = (raw) => {
 
   let tone = 'info'
   if (type === 'sos_raised') tone = 'danger'
-  else if (type === 'booking_confirmed' || type === 'shift_completed') tone = 'success'
+  else if (type === 'sos_assigned') tone = 'warning'
+  else if (type === 'sos_resolved' || type === 'booking_confirmed' || type === 'shift_completed') tone = 'success'
   else if (type === 'shift_started' || type === 'booking_cancelled' || type === 'booking_rejected') tone = 'warning'
 
   return {
@@ -939,7 +938,21 @@ export const adaptSosIncident = (raw) => {
     userType: raw.raisedByRole
       ? raw.raisedByRole.charAt(0).toUpperCase() + raw.raisedByRole.slice(1)
       : raw.userType || 'Customer',
-    assignedTo: raw.assignedTo?.fullName || raw.assignedTo || null,
+    assignedTo: raw.assignedTo?.fullName || (typeof raw.assignedTo === 'string' ? raw.assignedTo : null),
+    assignedAt: raw.assignedAt || null,
+    resolution:
+      raw.resolution && (raw.resolution.resolutionNotes || raw.resolution.resolvedAt || raw.resolution.resolvedBy)
+        ? {
+            resolvedAt: raw.resolution.resolvedAt || null,
+            resolvedBy:
+              raw.resolution.resolvedBy?.fullName ||
+              raw.resolution.resolvedBy?.email ||
+              (typeof raw.resolution.resolvedBy === 'string' ? 'Operations Desk' : null),
+            resolutionNotes: raw.resolution.resolutionNotes || null,
+            rootCause: raw.resolution.rootCause || null,
+          }
+        : null,
+    updatedAt: raw.updatedAt || raw.createdAt || new Date().toISOString(),
   }
 }
 
@@ -1176,6 +1189,8 @@ export const adaptCustomerAccount = (raw) => {
     statusUpdatedAt: raw.statusUpdatedAt || null,
     totalBookings: Number(raw.totalBookings) || 0,
     totalSpent: Number(raw.totalSpent) || 0,
+    pendingPaymentCount: Number(raw.pendingPaymentCount) || 0,
+    pendingPaymentAmount: Number(raw.pendingPaymentAmount) || 0,
     patients: Array.isArray(raw.patients) ? raw.patients : [],
     patientsCount: Number(raw.patientsCount) || (Array.isArray(raw.patients) ? raw.patients.length : 0),
     emergencyContact: raw.emergencyContact || null,

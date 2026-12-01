@@ -110,6 +110,25 @@ export function formatShortId(id, { prefix = 'BK', ref = '' } = {}) {
   return '—'
 }
 
+export function normalizePhoneForTel(phone = '') {
+  return String(phone || '').trim().replace(/[^+\d]/g, '')
+}
+
+export function formatTelHref(phone = '') {
+  const normalized = normalizePhoneForTel(phone)
+  return normalized ? `tel:${normalized}` : undefined
+}
+
+export function copyPhoneToClipboard(phone = '') {
+  const clean = normalizePhoneForTel(phone) || String(phone || '').trim()
+  if (!clean) return false
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(clean).catch(() => {})
+    return true
+  }
+  return false
+}
+
 export function toCSV(rows) {
   if (!rows?.length) return ''
   const headers = Object.keys(rows[0])

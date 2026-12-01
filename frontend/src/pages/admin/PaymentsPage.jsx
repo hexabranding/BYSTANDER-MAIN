@@ -10,10 +10,10 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { Download, IndianRupee, Lock, Percent, RotateCcw, SearchX, TrendingUp, XCircle } from 'lucide-react'
+import { AlertCircle, Download, IndianRupee, Lock, Percent, RotateCcw, SearchX, TrendingUp, XCircle } from 'lucide-react'
 import { useDebouncedValue, useDocumentTitle } from '@/hooks/useUi'
 import { usePagination } from '@/hooks/usePagination'
-import { downloadText, formatCurrency, formatDate, toCSV } from '@/utils/format'
+import { downloadText, formatCurrency, formatDate, formatShortId, toCSV } from '@/utils/format'
 import { PageHeader } from '@/components/common/PageHeader'
 import { StatCard } from '@/components/common/StatCard'
 import { Card, CardBody, CardHeader } from '@/components/common/Card'
@@ -28,6 +28,7 @@ import { EmptyState, TableSkeleton } from '@/components/common/States'
 import { PriceBreakdown } from '@/components/common/TimelinePrice'
 import { FormField, Select } from '@/components/forms/FormField'
 import { adminService } from '@/services/adminService'
+import { bookingService } from '@/services'
 
 const RANGES = [
   { id: '7', label: 'Last 7 days' },
@@ -35,7 +36,7 @@ const RANGES = [
   { id: '90', label: 'Last 90 days' },
 ]
 
-const STATUS_TABS = ['All', 'Escrow Held', 'Released', 'Cancelled']
+const STATUS_TABS = ['All', 'Payment Pending', 'Escrow Held', 'Released', 'Cancelled']
 
 const tooltipStyle = {
   borderRadius: 12,
@@ -65,6 +66,7 @@ export function PaymentsPage() {
   const debouncedSearch = useDebouncedValue(search)
 
   const [rangeTransactions, setRangeTransactions] = useState([])
+  const [unpaidBookingRows, setUnpaidBookingRows] = useState([])
   const [liveStats, setLiveStats] = useState(null)
   const [revenueSplit, setRevenueSplit] = useState([])
 
@@ -83,19 +85,59 @@ export function PaymentsPage() {
   useEffect(() => {
     let mounted = true
     setIsLoading(true)
-    adminService
-      .getAdminPayments({
+    Promise.allSettled([
+      adminService.getAdminPayments({
         status: 'all',
         range,
         limit: 100,
-      })
-      .then((res) => {
+      }),
+      bookingService.getBookings({ limit: 100 }),
+    ])
+      .then(([payRes, bookingsRes]) => {
         if (!mounted) return
-        setRangeTransactions(res?.transactions || [])
-        if (res?.stats) setLiveStats(res.stats)
-      })
-      .catch(() => {
-        if (mounted) setRangeTransactions([])
+        const txList =
+          payRes.status === 'fulfilled' ? payRes.value?.transactions || [] : []
+        const statsObj = payRes.status === 'fulfilled' ? payRes.value?.stats : null
+        setRangeTransactions(txList)
+        if (statsObj) setLiveStats(statsObj)
+
+        const paidBookingIds = new Set(
+          txList
+            .filter((t) => t.status === 'Escrow Held' || t.status === 'Released' || t.status === 'Paid')
+            .map((t) => String(t.rawBookingId || t.bookingId || '')),
+        )
+        const allBookingsList =
+          bookingsRes.status === 'fulfilled' ? bookingsRes.value?.bookings || [] : []
+
+        const cutoffMs = Date.now() - Number(range || 30) * 86400000
+        const pendingRows = allBookingsList
+          .filter((b) => {
+            if (['Cancelled', 'Rejected', 'Expired'].includes(b.status)) return false
+            if (['Paid', 'Settled', 'Released', 'Escrow Held', 'Refunded', 'Cancelled'].includes(b.paymentStatus)) {
+              return false
+            }
+            const shortRef = b.shortId || formatShortId(b.id)
+            if (paidBookingIds.has(String(b.id)) || paidBookingIds.has(shortRef)) return false
+            const createdMs = new Date(b.createdAt || b.date || Date.now()).getTime()
+            return Number.isNaN(createdMs) || createdMs >= cutoffMs
+          })
+          .map((b) => ({
+            id: `PENDING-${(b.shortId || formatShortId(b.id)).replace('BK-', '')}`,
+            bookingId: b.shortId || formatShortId(b.id),
+            rawBookingId: b.id,
+            date: b.createdAt || b.date,
+            customerName: b.customerName || b.customer?.fullName || 'Customer',
+            caregiverName: b.caregiverName || b.caregiver?.user?.fullName || 'Unassigned',
+            service: b.service,
+            method: 'Awaiting Payment',
+            amount: Number(b.total || 0),
+            commission: Number(b.commission || 0),
+            payout: Math.max(0, Number(b.subtotal || 0) - Number(b.commission || 0)),
+            status: 'Payment Pending',
+            type: `Unpaid Booking (${b.status})`,
+          }))
+
+        setUnpaidBookingRows(pendingRows)
       })
       .finally(() => {
         if (mounted) setIsLoading(false)
@@ -106,17 +148,22 @@ export function PaymentsPage() {
     }
   }, [range])
 
+  const combinedRecords = useMemo(() => {
+    return [...unpaidBookingRows, ...rangeTransactions]
+  }, [unpaidBookingRows, rangeTransactions])
+
   const tabCounts = useMemo(() => {
     return {
-      'All': rangeTransactions.length,
+      'All': combinedRecords.length,
+      'Payment Pending': unpaidBookingRows.length,
       'Escrow Held': rangeTransactions.filter((t) => t.status === 'Escrow Held').length,
       'Released': rangeTransactions.filter((t) => t.status === 'Released').length,
       'Cancelled': rangeTransactions.filter((t) => t.status === 'Cancelled').length,
     }
-  }, [rangeTransactions])
+  }, [combinedRecords, unpaidBookingRows, rangeTransactions])
 
   const displayedTransactions = useMemo(() => {
-    let list = rangeTransactions
+    let list = combinedRecords
     if (status !== 'All') {
       list = list.filter((t) => t.status === status)
     }
@@ -128,7 +175,12 @@ export function PaymentsPage() {
         .toLowerCase()
         .includes(q),
     )
-  }, [rangeTransactions, status, debouncedSearch])
+  }, [combinedRecords, status, debouncedSearch])
+
+  const pendingAmount = useMemo(
+    () => unpaidBookingRows.reduce((s, r) => s + (r.amount || 0), 0),
+    [unpaidBookingRows],
+  )
 
   const displayedStats = useMemo(() => {
     if (liveStats) return liveStats
@@ -361,6 +413,37 @@ export function PaymentsPage() {
       </div>
 
       <section className="space-y-4">
+        {unpaidBookingRows.length > 0 ? (
+          <div className="flex flex-col gap-3 rounded-2xl border border-warning-300 bg-warning-50/80 p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-warning-500 text-white">
+                <AlertCircle className="h-5 w-5" />
+              </span>
+              <div>
+                <p className="font-display text-sm font-bold text-warning-900">
+                  {unpaidBookingRows.length} {unpaidBookingRows.length === 1 ? 'Booking' : 'Bookings'} Awaiting Customer Payment ·{' '}
+                  {formatCurrency(pendingAmount)}
+                </p>
+                <p className="mt-0.5 text-xs text-warning-800">
+                  Unpaid customer bookings are listed under the Payment Pending tab for follow-up.
+                </p>
+              </div>
+            </div>
+            <Button
+              size="xs"
+              variant={status === 'Payment Pending' ? 'primary' : 'outline'}
+              className="shrink-0"
+              onClick={() =>
+                setStatus((prev) => (prev === 'Payment Pending' ? 'All' : 'Payment Pending'))
+              }
+            >
+              {status === 'Payment Pending'
+                ? 'Show All Records'
+                : `View Payment Pending (${unpaidBookingRows.length})`}
+            </Button>
+          </div>
+        ) : null}
+
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <SearchBar
             value={search}
@@ -442,7 +525,9 @@ export function PaymentsPage() {
               <span className="rounded-full border border-line-strong bg-slate-50 px-3 py-1 text-xs font-semibold text-muted">
                 {selected.status === 'Cancelled'
                   ? `Cancelled on ${formatDate(selected.date, { long: true })}`
-                  : `Paid on ${formatDate(selected.date, { long: true })}`}
+                  : selected.status === 'Payment Pending'
+                    ? `Payment Pending · Booked ${formatDate(selected.date, { long: true })}`
+                    : `Paid on ${formatDate(selected.date, { long: true })}`}
               </span>
             </div>
 
@@ -468,7 +553,11 @@ export function PaymentsPage() {
               tax={split.tax}
               commission={selected.commission}
               total={selected.amount}
-              currencyNote="Sample financial data — no real payment processing. Amounts are illustrative and settle instantly in the demo."
+              currencyNote={
+                selected.status === 'Payment Pending'
+                  ? 'Customer payment has not been received yet for this booking.'
+                  : '18% GST applies to service and platform charges. Platform commission is deducted before caretaker payout release.'
+              }
             />
           </div>
         ) : null}

@@ -44,28 +44,28 @@ export function Modal({ open, onClose, title, subtitle, size = 'md', children, f
               exit={{ opacity: 0, scale: 0.97, y: 8 }}
               transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
               className={cn(
-                'relative z-10 flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-line bg-white shadow-raised sm:rounded-2xl transform-gpu will-change-transform',
+                'relative z-10 flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-line bg-white shadow-raised sm:rounded-2xl transform-gpu will-change-transform',
                 sizes[size],
               )}
             >
-              <div className="flex items-start justify-between gap-4 border-b border-line bg-gradient-to-r from-mint-50 to-white px-5 py-4">
-                <div>
-                  <h2 className="font-display text-lg font-bold text-ink">{title}</h2>
-                  {subtitle ? <p className="mt-1 text-sm text-muted">{subtitle}</p> : null}
+              <div className="flex items-start justify-between gap-3 border-b border-line bg-gradient-to-r from-mint-50 to-white px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4">
+                <div className="min-w-0 flex-1">
+                  <h2 className="font-display text-base font-bold leading-snug text-ink sm:text-lg">{title}</h2>
+                  {subtitle ? <p className="mt-1 text-xs leading-relaxed text-muted sm:text-sm">{subtitle}</p> : null}
                 </div>
                 {!hideClose ? (
                   <button
                     type="button"
                     onClick={onClose}
-                    className="grid h-9 w-9 place-items-center rounded-lg text-muted transition hover:bg-slate-100 hover:text-ink"
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted transition hover:bg-slate-100 hover:text-ink"
                     aria-label="Close dialog"
                   >
                     <X className="h-4.5 w-4.5" size={18} />
                   </button>
                 ) : null}
               </div>
-              <div className="thin-scrollbar flex-1 overflow-y-auto px-5 py-5">{children}</div>
-              {footer ? <div className="border-t border-line bg-slate-50/70 px-5 py-4">{footer}</div> : null}
+              <div className="thin-scrollbar flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5 sm:py-5">{children}</div>
+              {footer ? <div className="border-t border-line bg-slate-50/80 px-4 py-3.5 sm:px-5 sm:py-4">{footer}</div> : null}
             </motion.div>
           </div>
       ) : null}

@@ -9,6 +9,7 @@ const SOS_POPULATE_FIELDS = [
   { path: 'customer', select: 'fullName email phone' },
   { path: 'caregiverUser', select: 'fullName email phone' },
   { path: 'assignedTo', select: 'fullName email' },
+  { path: 'resolution.resolvedBy', select: 'fullName email' },
   {
     path: 'booking',
     select: 'serviceName status bookingType days startDateTime endDateTime location patientDetails',
@@ -16,10 +17,15 @@ const SOS_POPULATE_FIELDS = [
   { path: 'timeline.by', select: 'fullName role' },
 ];
 
-const emitSosEvent = (incident, action = 'updated') => {
+const emitSosEvent = (incident, action = 'updated', extra = {}) => {
   try {
     const io = getIO();
     if (!io || !incident) return;
+
+    const latestEntry =
+      Array.isArray(incident.timeline) && incident.timeline.length > 0
+        ? incident.timeline[incident.timeline.length - 1]
+        : null;
 
     const payload = {
       action,
@@ -28,6 +34,12 @@ const emitSosEvent = (incident, action = 'updated') => {
       status: incident.status,
       priority: incident.priority,
       bookingId: String(incident.booking?._id || incident.booking || ''),
+      latestAction: latestEntry?.action || null,
+      latestNotes: latestEntry?.notes || null,
+      latestByRole: latestEntry?.byRole || null,
+      resolutionNotes: incident.resolution?.resolutionNotes || null,
+      updatedAt: new Date().toISOString(),
+      ...extra,
     };
 
     const customerId = incident.customer?._id?.toString() || incident.customer?.toString();
@@ -39,6 +51,33 @@ const emitSosEvent = (incident, action = 'updated') => {
   } catch {
     // Non-blocking socket notification
   }
+};
+
+const notifySosParticipants = async (incident, { type, title, message, idempotencyPrefix }) => {
+  if (!incident) return;
+  const recipients = [
+    incident.customer?._id?.toString() || incident.customer?.toString(),
+    incident.caregiverUser?._id?.toString() || incident.caregiverUser?.toString(),
+  ].filter(Boolean);
+
+  const uniqueRecipients = [...new Set(recipients)];
+  await Promise.all(
+    uniqueRecipients.map((recipientId) =>
+      safeDispatchNotification({
+        recipient: recipientId,
+        type,
+        title,
+        message,
+        metadata: {
+          bookingId: incident.booking?._id || incident.booking || null,
+          sosIncidentId: incident._id,
+          incidentNumber: incident.incidentNumber || null,
+          status: incident.status,
+        },
+        idempotencyKey: idempotencyPrefix ? `${idempotencyPrefix}:${recipientId}` : null,
+      }),
+    ),
+  );
 };
 
 /**
@@ -242,6 +281,7 @@ export const getSosIncidents = async (user, query = {}) => {
     await SosIncident.populate(incidents, [
       { path: 'raisedBy', select: 'fullName email phone role' },
       { path: 'timeline.by', select: 'fullName role' },
+      { path: 'resolution.resolvedBy', select: 'fullName email' },
     ]);
   }
 
@@ -275,7 +315,10 @@ export const getSosById = async (user, incidentId) => {
     .populate('timeline.by', 'fullName role');
 
   if (incident && typeof incident.populate === 'function' && mongoose.connection.readyState === 1) {
-    await incident.populate('raisedBy', 'fullName email phone role');
+    await incident.populate([
+      { path: 'raisedBy', select: 'fullName email phone role' },
+      { path: 'resolution.resolvedBy', select: 'fullName email' },
+    ]);
   }
 
   if (!incident) {
@@ -360,7 +403,14 @@ export const assignSos = async (user, incidentId, assignData) => {
 
   await incident.save();
 
-  emitSosEvent(incident, 'assigned');
+  await notifySosParticipants(incident, {
+    type: 'sos_assigned',
+    title: `🛡️ SOS Under Investigation (${incident.incidentNumber || 'Active'})`,
+    message: assignData.notes || `Operations desk (${assignedUser.fullName || 'Admin'}) is actively reviewing your SOS alert.`,
+    idempotencyPrefix: `sos:assign:${incident._id}:${incident.assignedAt.getTime()}`,
+  });
+
+  emitSosEvent(incident, 'assigned', { assignedToName: assignedUser.fullName || 'Operations Desk' });
 
   return incident.populate(SOS_POPULATE_FIELDS);
 };
@@ -412,6 +462,15 @@ export const addTimelineNote = async (user, incidentId, timelineData) => {
   });
 
   await incident.save();
+
+  if (isAdmin) {
+    await notifySosParticipants(incident, {
+      type: 'sos_assigned',
+      title: `🚨 Operations Desk SOS Update (${incident.incidentNumber || 'Emergency'})`,
+      message: `${timelineData.action || 'Operations Desk Update'}: ${timelineData.notes}`,
+      idempotencyPrefix: `sos:timeline:${incident._id}:${incident.timeline.length}:${Date.now()}`,
+    });
+  }
 
   emitSosEvent(incident, 'timeline');
 
@@ -472,6 +531,16 @@ export const resolveSos = async (user, incidentId, resolveData) => {
   });
 
   await incident.save();
+
+  await notifySosParticipants(incident, {
+    type: 'sos_resolved',
+    title:
+      incident.status === 'False Alarm'
+        ? `SOS Closed as False Alarm (${incident.incidentNumber || 'Closed'})`
+        : `✅ SOS Incident Resolved (${incident.incidentNumber || 'Resolved'})`,
+    message: `Operations Desk Resolution: ${resolveData.resolutionNotes}`,
+    idempotencyPrefix: `sos:resolve:${incident._id}:${incident.resolution.resolvedAt.getTime()}`,
+  });
 
   emitSosEvent(incident, 'resolved');
 

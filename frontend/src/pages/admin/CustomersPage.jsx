@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import {
+  AlertCircle,
   Ban,
   CalendarDays,
   CheckCircle2,
@@ -20,7 +21,7 @@ import {
 import { cn } from '@/utils/cn'
 import { useDebouncedValue, useDocumentTitle } from '@/hooks/useUi'
 import { usePagination } from '@/hooks/usePagination'
-import { formatDate, formatCurrency, formatShortId, maskEmail, maskPhone } from '@/utils/format'
+import { formatDate, formatCurrency, formatShortId, formatTelHref } from '@/utils/format'
 import { formatDuration } from '@/utils/duration'
 import { adminService } from '@/services/adminService'
 import { bookingService } from '@/services/bookingService'
@@ -41,7 +42,7 @@ import { Card, CardBody, CardHeader } from '@/components/common/Card'
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/common/States'
 import { FormField, Input, Select, Textarea } from '@/components/forms/FormField'
 
-const STATUS_TABS = ['All', 'Active', 'Inactive']
+const STATUS_TABS = ['All', 'Active', 'Payment Pending', 'Inactive']
 const DEFAULT_CITIES = ['All', 'Kochi, KL', 'Thiruvananthapuram, KL', 'Kozhikode, KL', 'Thrissur, KL', 'Kollam, KL', 'Alappuzha, KL', 'Kottayam, KL', 'Palakkad, KL', 'Kannur, KL', 'Malappuram, KL']
 
 export function CustomersPage() {
@@ -71,8 +72,14 @@ export function CustomersPage() {
     setError(null)
     try {
       const query = {
+        limit: 100,
         search: debouncedSearch.trim() || undefined,
-        status: status === 'All' ? undefined : (status === 'Active' ? 'active' : 'suspended'),
+        status:
+          status === 'All' || status === 'Payment Pending'
+            ? undefined
+            : status === 'Active'
+              ? 'active'
+              : 'suspended',
         city: city === 'All' ? undefined : city,
       }
       const result = await adminService.getCustomers(query)
@@ -99,6 +106,15 @@ export function CustomersPage() {
     return [...new Set([...DEFAULT_CITIES.slice(1), ...fromData])].sort()
   }, [customers])
 
+  const paymentPendingCustomers = useMemo(
+    () => customers.filter((c) => (c.pendingPaymentCount || 0) > 0),
+    [customers],
+  )
+  const paymentPendingTotal = useMemo(
+    () => paymentPendingCustomers.reduce((sum, c) => sum + (c.pendingPaymentAmount || 0), 0),
+    [paymentPendingCustomers],
+  )
+
   const filtered = useMemo(() => {
     const q = debouncedSearch.trim().toLowerCase()
     return customers.filter((c) => {
@@ -106,12 +122,14 @@ export function CustomersPage() {
       const matchesStatus =
         status === 'All' ||
         (status === 'Active' && isAct) ||
+        (status === 'Payment Pending' && (c.pendingPaymentCount || 0) > 0) ||
         (status === 'Inactive' && !isAct)
       const matchesCity = city === 'All' || c.city === city
       const matchesSearch =
         !q ||
         c.name.toLowerCase().includes(q) ||
         c.email.toLowerCase().includes(q) ||
+        c.phone?.toLowerCase().includes(q) ||
         c.city.toLowerCase().includes(q)
       return matchesStatus && matchesCity && matchesSearch
     })
@@ -288,10 +306,42 @@ export function CustomersPage() {
         </div>
       ),
     },
-    { key: 'email', header: 'Email', render: (c) => <span className="tabular-nums">{c.email ? maskEmail(c.email) : '—'}</span> },
-    { key: 'phone', header: 'Phone', render: (c) => <span className="tabular-nums">{c.phone ? maskPhone(c.phone) : '—'}</span> },
+    { key: 'email', header: 'Email', render: (c) => <span className="tabular-nums">{c.email || '—'}</span> },
+    {
+      key: 'phone',
+      header: 'Phone',
+      render: (c) =>
+        c.phone ? (
+          <a
+            href={formatTelHref(c.phone)}
+            onClick={(e) => e.stopPropagation()}
+            className="whitespace-nowrap font-medium tabular-nums text-primary-700 hover:underline"
+          >
+            {c.phone}
+          </a>
+        ) : (
+          <span>—</span>
+        ),
+    },
     { key: 'city', header: 'City' },
     { key: 'totalBookings', header: 'Bookings', align: 'right' },
+    {
+      key: 'pendingPaymentAmount',
+      header: 'Payment',
+      render: (c) =>
+        (c.pendingPaymentCount || 0) > 0 ? (
+          <div>
+            <StatusBadge status="Payment Pending" size="sm" />
+            <p className="mt-1 text-xs font-semibold tabular-nums text-warning-800">
+              {formatCurrency(c.pendingPaymentAmount)} ({c.pendingPaymentCount})
+            </p>
+          </div>
+        ) : (c.totalBookings || 0) > 0 ? (
+          <StatusBadge status="Paid" size="sm" />
+        ) : (
+          <span className="text-xs text-faint">—</span>
+        ),
+    },
     {
       key: 'totalSpent',
       header: 'Total spent',
@@ -366,6 +416,38 @@ export function CustomersPage() {
         />
       </div>
 
+      {paymentPendingCustomers.length > 0 ? (
+        <div className="flex flex-col gap-3 rounded-2xl border border-warning-300 bg-warning-50/80 p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-warning-500 text-white">
+              <AlertCircle className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="font-display text-sm font-bold text-warning-900">
+                {paymentPendingCustomers.length}{' '}
+                {paymentPendingCustomers.length === 1 ? 'Customer' : 'Customers'} with Payment Pending ·{' '}
+                {formatCurrency(paymentPendingTotal)}
+              </p>
+              <p className="mt-0.5 text-xs text-warning-800">
+                Inspect pending customer balances or click View on any customer below to review unpaid bookings.
+              </p>
+            </div>
+          </div>
+          <Button
+            size="xs"
+            variant={status === 'Payment Pending' ? 'primary' : 'outline'}
+            className="shrink-0"
+            onClick={() =>
+              setStatus((prev) => (prev === 'Payment Pending' ? 'All' : 'Payment Pending'))
+            }
+          >
+            {status === 'Payment Pending'
+              ? 'Show All Customers'
+              : `View Payment Pending (${paymentPendingCustomers.length})`}
+          </Button>
+        </div>
+      ) : null}
+
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
         <SearchBar
           value={search}
@@ -382,7 +464,9 @@ export function CustomersPage() {
                 ? customers.length
                 : s === 'Active'
                   ? customers.filter((c) => c.status?.toLowerCase() === 'active').length
-                  : customers.filter((c) => c.status?.toLowerCase() !== 'active').length,
+                  : s === 'Payment Pending'
+                    ? paymentPendingCustomers.length
+                    : customers.filter((c) => c.status?.toLowerCase() !== 'active').length,
           }))}
           active={status}
           onChange={setStatus}
@@ -586,6 +670,21 @@ export function CustomersPage() {
 
             {modalTab === 'overview' ? (
               <div className="space-y-6">
+                {(selected.pendingPaymentCount || 0) > 0 ? (
+                  <div className="flex items-start gap-3 rounded-xl border border-warning-200 bg-warning-50 p-3.5 text-xs text-warning-900">
+                    <AlertCircle className="mt-0.5 h-4.5 w-4.5 shrink-0 text-warning-700" />
+                    <div>
+                      <p className="font-bold">
+                        Payment Pending: {formatCurrency(selected.pendingPaymentAmount)} across{' '}
+                        {selected.pendingPaymentCount} booking{selected.pendingPaymentCount === 1 ? '' : 's'}
+                      </p>
+                      <p className="mt-0.5 text-warning-800">
+                        Check the booking history below to view individual unpaid services.
+                      </p>
+                    </div>
+                  </div>
+                ) : null}
+
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Card>
                     <CardHeader title="Patient Information" subtitle="Family members on file" />
@@ -619,7 +718,12 @@ export function CustomersPage() {
                       {selected.emergencyContact?.phone ? (
                         <div className="flex items-start justify-between gap-4">
                           <span className="text-muted">Emergency phone</span>
-                          <span className="tabular-nums font-semibold text-ink">{maskPhone(selected.emergencyContact.phone)}</span>
+                          <a
+                            href={formatTelHref(selected.emergencyContact.phone)}
+                            className="tabular-nums font-semibold text-primary-700 hover:underline"
+                          >
+                            {selected.emergencyContact.phone}
+                          </a>
                         </div>
                       ) : null}
                       <div className="flex items-start justify-between gap-4">
@@ -656,9 +760,12 @@ export function CustomersPage() {
                               {formatDate(b.date, { long: true })} · {b.startTime} · {formatDuration(b.hours, { short: true })}
                             </p>
                           </div>
-                          <div className="shrink-0 text-right">
+                          <div className="shrink-0 text-right space-y-1">
                             <p className="text-sm font-semibold tabular-nums text-ink">{formatCurrency(b.total)}</p>
-                            <StatusBadge status={b.status} size="sm" />
+                            <div className="flex flex-wrap justify-end gap-1.5">
+                              <StatusBadge status={b.status} size="sm" />
+                              <StatusBadge status={b.paymentStatus} size="sm" dot={false} />
+                            </div>
                           </div>
                         </div>
                       ))

@@ -104,6 +104,11 @@ const TIME_OPTIONS = Array.from({ length: 31 }, (_, i) => {
   return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`
 })
 
+const URGENT_TIME_OPTIONS = Array.from({ length: 48 }, (_, i) => {
+  const mins = i * 30
+  return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`
+})
+
 const todayISO = () => {
   const d = new Date()
   const year = d.getFullYear()
@@ -344,8 +349,15 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
       if (saved) {
         const parsed = JSON.parse(saved)
         setForm((prev) => ({ ...prev, ...parsed }))
-        setStep(6) // Jump directly to Review & Confirm step
-        setMaxStep(6)
+        if (parsed.isUrgent) {
+          setIsUrgent(true)
+          setTerms(true)
+          setStep(1)
+          setMaxStep(1)
+        } else {
+          setStep(6) // Jump directly to Review & Confirm step
+          setMaxStep(6)
+        }
         sessionStorage.removeItem('pending_booking_broadcast')
         toast.info('Your booking details were restored!', {
           description: 'Review your details and click Confirm & Broadcast to notify caretakers.',
@@ -949,7 +961,10 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
     // Guest Authentication Guard
     if (!user) {
       try {
-        sessionStorage.setItem('pending_booking_broadcast', JSON.stringify({ ...form, service: activeService }))
+        sessionStorage.setItem(
+          'pending_booking_broadcast',
+          JSON.stringify({ ...form, isUrgent: Boolean(isUrgent), service: activeService }),
+        )
       } catch (_) { }
       toast.info('Please sign in to broadcast your request', {
         description: 'Your booking requirements are saved and will be restored immediately after sign-in.',
@@ -1203,13 +1218,14 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
                 <strong className="font-semibold text-ink">{form.city}</strong>
               </div>
               <div>
-                <span className="text-faint">Duration:</span>{' '}
+                <span className="text-faint">Duration & Time:</span>{' '}
                 <strong className="font-semibold text-ink">
                   {form.bookingType === 'daily'
                     ? `${days} day${days > 1 ? 's' : ''}`
                     : form.bookingType === 'monthly'
                       ? '30-Day Package'
                       : `${form.hours || 2} hrs`}
+                  {form.startTime ? ` · ${form.startTime}` : ''}
                 </strong>
               </div>
             </div>
@@ -1273,13 +1289,32 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
             </div>
             <p className="mt-0.5 text-xs text-muted">
               {isUrgent
-                ? 'Quick 2-step booking (Patient details → Care setting). Your urgent request will be broadcasted immediately.'
+                ? 'Quick 2-step booking (Patient details → Care setting). Select your preferred start time cleanly alongside.'
                 : 'Your request will be sent to all qualified caretakers across the app. The first available caretaker will accept and be assigned immediately.'}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {isUrgent ? (
+            <label className="inline-flex items-center gap-2 rounded-xl border border-orange-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-xs">
+              <Clock className="h-3.5 w-3.5 shrink-0 text-orange-600" />
+              <span className="text-[10px] font-bold uppercase tracking-wider text-muted">Start Time</span>
+              <select
+                aria-label="Urgent shift start time"
+                value={form.startTime}
+                onChange={(e) => set({ startTime: e.target.value })}
+                className="bg-transparent pr-1 font-bold text-ink focus:outline-none cursor-pointer"
+              >
+                {URGENT_TIME_OPTIONS.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+
           <button
             type="button"
             onClick={toggleUrgentMode}
@@ -2408,7 +2443,7 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
             </motion.div>
           </AnimatePresence>
 
-          <div className="mt-6 flex items-center justify-between gap-3">
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
             <Button variant="ghost" onClick={goBack} disabled={step === 0} icon={ArrowLeft}>
               Back
             </Button>
@@ -2433,6 +2468,66 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
         {/* Order Summary Sidebar */}
         <aside className="lg:col-span-4">
           <div className="space-y-4 lg:sticky lg:top-6">
+            {isUrgent ? (
+              <Card className="border-orange-200/80 shadow-sm">
+                <CardHeader
+                  title="Select shift time"
+                  subtitle="Customize urgent date, start time & hours"
+                  icon={Clock}
+                />
+                <CardBody className="space-y-3">
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+                    <FormField label="Date">
+                      <Input
+                        type="date"
+                        min={todayISO()}
+                        value={form.date || todayISO()}
+                        onChange={(e) => set({ date: e.target.value })}
+                      />
+                    </FormField>
+                    <FormField label="Start time">
+                      <Select
+                        value={form.startTime}
+                        onChange={(e) => set({ startTime: e.target.value })}
+                      >
+                        {URGENT_TIME_OPTIONS.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </Select>
+                    </FormField>
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-muted">
+                      <span>Duration</span>
+                      <span className="text-primary-700">{form.hours || 2} hrs</span>
+                    </div>
+                    <div className="mt-1.5 grid grid-cols-3 gap-1.5 sm:grid-cols-6 lg:grid-cols-3">
+                      {[2, 4, 6, 8, 12, 24].map((h) => {
+                        const selected = Number(form.hours || 2) === h
+                        return (
+                          <button
+                            key={h}
+                            type="button"
+                            onClick={() => set({ hours: h })}
+                            className={cn(
+                              'rounded-lg border py-1.5 text-xs font-bold transition cursor-pointer',
+                              selected
+                                ? 'border-primary-700 bg-primary-700 text-white shadow-xs'
+                                : 'border-line bg-white text-ink hover:border-primary-300 hover:bg-slate-50',
+                            )}
+                          >
+                            {h} hrs
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </CardBody>
+              </Card>
+            ) : null}
+
             <Card>
               <CardHeader title="Price summary" subtitle={isUrgent ? 'Urgent dispatch estimate' : 'Live estimate'} />
               <CardBody className="space-y-3">
@@ -2457,7 +2552,7 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
                       label="Caretaker rate"
                       value={form.service || isUrgent ? `${formatCurrency(rate)} / hour` : '—'}
                     />
-                    <Row label="Duration" value={isUrgent ? 'Initial dispatch (2 hrs)' : `${form.hours || 2} hours`} />
+                    <Row label="Duration" value={`${form.hours || 2} hours`} />
                   </>
                 ) : (
                   <>
@@ -2472,7 +2567,16 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
                   </>
                 )}
                 <Row label="Care setting" value={form.careType || '—'} />
-                <Row label="Date" value={form.date ? `${formatDate(form.date)}${isUrgent ? ' (Immediate)' : ''}` : (isUrgent ? 'Today' : '—')} />
+                <Row
+                  label="Date & Time"
+                  value={
+                    form.date
+                      ? `${formatDate(form.date)} · ${form.startTime || 'Immediate'}`
+                      : isUrgent
+                        ? `Today · ${form.startTime || 'Immediate'}`
+                        : '—'
+                  }
+                />
                 {form.extras?.length ? (
                   <div className="border-t border-line pt-2">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-faint">Directives</p>
@@ -2492,7 +2596,7 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
                 <div className="flex items-center justify-between gap-3 border-t border-dashed border-line pt-3.5">
                   <span className="text-sm font-bold text-ink">Estimated total</span>
                   <span className="font-display text-xl font-extrabold tabular-nums text-primary-800">
-                    {form.service ? formatCurrency(total) : '—'}
+                    {form.service || isUrgent ? formatCurrency(total) : '—'}
                   </span>
                 </div>
                 <p className="text-xs leading-relaxed text-faint">

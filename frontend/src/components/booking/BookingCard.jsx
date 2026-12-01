@@ -27,9 +27,9 @@ export function BookingCard({ booking, caregiverName, customerName, to, actions,
           </div>
           <h3 className="mt-1.5 font-display text-base font-bold text-ink">{booking.service}</h3>
         </div>
-        <div className="text-right">
+        <div className="flex flex-col items-end gap-1 text-right">
           <p className="font-display text-lg font-extrabold text-ink">{formatCurrency(booking.total)}</p>
-          <p className="text-[11px] uppercase tracking-wide text-faint">{booking.paymentStatus}</p>
+          <StatusBadge status={booking.paymentStatus} size="sm" dot={false} />
         </div>
       </div>
 

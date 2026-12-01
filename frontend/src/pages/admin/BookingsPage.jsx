@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import {
+  AlertCircle,
   Ban,
   CalendarDays,
   CheckCircle2,
@@ -41,6 +42,14 @@ import { bookingService, isMongoObjectId } from '@/services'
 
 const STATUS_TABS = ['All', ...BOOKING_STATUSES]
 
+const PAYMENT_FILTERS = [
+  { id: 'All', label: 'All payments' },
+  { id: 'Payment Pending', label: 'Payment Pending' },
+  { id: 'Escrow Held', label: 'Escrow Held' },
+  { id: 'Paid', label: 'Paid' },
+  { id: 'Refunded', label: 'Refunded' },
+]
+
 const DATE_RANGES = [
   { id: '7', label: 'Last 7 days' },
   { id: '30', label: 'Last 30 days' },
@@ -56,6 +65,7 @@ export function BookingsPage() {
 
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('All')
+  const [paymentFilter, setPaymentFilter] = useState('All')
   const [range, setRange] = useState('30')
   const [viewingId, setViewingId] = useState(null)
   const [cancelReasonOpen, setCancelReasonOpen] = useState(false)
@@ -91,7 +101,20 @@ export function BookingsPage() {
     const active = allBookings.filter((b) => ['Pending', 'Confirmed', 'In Progress'].includes(b.status)).length
     const completed = allBookings.filter((b) => b.status === 'Completed').length
     const cancelled = allBookings.filter((b) => b.status === 'Cancelled').length
-    return { total: allBookings.length, active, completed, cancelled }
+    const paymentPendingList = allBookings.filter(
+      (b) =>
+        !['Cancelled', 'Rejected', 'Expired'].includes(b.status) &&
+        ['Payment Pending', 'Pending', 'Unpaid'].includes(b.paymentStatus),
+    )
+    const paymentPendingAmount = paymentPendingList.reduce((sum, b) => sum + (Number(b.total) || 0), 0)
+    return {
+      total: allBookings.length,
+      active,
+      completed,
+      cancelled,
+      paymentPendingCount: paymentPendingList.length,
+      paymentPendingAmount,
+    }
   }, [allBookings])
 
   const filtered = useMemo(() => {
@@ -102,25 +125,31 @@ export function BookingsPage() {
         const customerName = b.customerName || (b.customer?.fullName) || ''
         const caregiverName = b.caregiverName || (b.caregiver?.user?.fullName) || ''
         const matchesStatus = status === 'All' || b.status === status
+        const matchesPayment =
+          paymentFilter === 'All' ||
+          (paymentFilter === 'Payment Pending'
+            ? !['Cancelled', 'Rejected', 'Expired'].includes(b.status) &&
+              ['Payment Pending', 'Pending', 'Unpaid'].includes(b.paymentStatus)
+            : b.paymentStatus === paymentFilter)
         const matchesRange = !cutoff || (b.date && b.date >= cutoff)
         const matchesSearch =
           !q ||
           `${b.id} ${b.shortId || formatShortId(b.id)} ${b.ref} ${b.service} ${customerName} ${caregiverName}`.toLowerCase().includes(q)
-        return matchesStatus && matchesRange && matchesSearch
+        return matchesStatus && matchesPayment && matchesRange && matchesSearch
       })
       .map((b) => ({
         ...b,
         customerName: b.customerName || (b.customer?.fullName) || 'Customer',
         caregiverName: b.caregiverName || (b.caregiver?.user?.fullName) || 'Assigned Caregiver',
       }))
-  }, [allBookings, debouncedSearch, status, range])
+  }, [allBookings, debouncedSearch, status, paymentFilter, range])
 
   const { page, totalPages, totalItems, pageItems, goto } = usePagination(filtered, 8)
 
   useEffect(() => {
     goto(1)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearch, status, range])
+  }, [debouncedSearch, status, paymentFilter, range])
 
   const selected = viewingId ? allBookings.find((b) => b.id === viewingId) : null
   const selectedCaregiver = selected?.caregiver || null
@@ -201,7 +230,9 @@ export function BookingsPage() {
         const tint =
           b.status === 'Cancelled'
             ? 'border-l-danger-500 bg-danger-50/60'
-            : b.paymentStatus === 'Refunded' || b.paymentStatus === 'Disputed'
+            : b.paymentStatus === 'Refunded' ||
+                b.paymentStatus === 'Disputed' ||
+                ['Payment Pending', 'Pending', 'Unpaid'].includes(b.paymentStatus)
               ? 'border-l-warning-400 bg-warning-50/60'
               : 'border-l-transparent'
         return (
@@ -292,9 +323,40 @@ export function BookingsPage() {
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
         <StatCard label="Total bookings" value={stats.total} icon={ClipboardList} tone="primary" hint="All time" delay={0} />
         <StatCard label="Active" value={stats.active} icon={Timer} tone="accent" trend={10} hint="Pending, confirmed or live" delay={0.05} />
-        <StatCard label="Completed" value={stats.completed} icon={CheckCircle2} tone="success" hint="Delivered and paid" delay={0.1} />
+        <StatCard label="Completed" value={stats.completed} icon={CheckCircle2} tone="success" hint="Completed shifts" delay={0.1} />
         <StatCard label="Cancelled" value={stats.cancelled} icon={XCircle} tone="warning" hint="Refunds issued" delay={0.15} />
       </div>
+
+      {stats.paymentPendingCount > 0 ? (
+        <div className="flex flex-col gap-3 rounded-2xl border border-warning-300 bg-warning-50/80 p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-warning-500 text-white">
+              <AlertCircle className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="font-display text-sm font-bold text-warning-900">
+                {stats.paymentPendingCount} {stats.paymentPendingCount === 1 ? 'Booking' : 'Bookings'} with Payment Pending ·{' '}
+                {formatCurrency(stats.paymentPendingAmount)}
+              </p>
+              <p className="mt-0.5 text-xs text-warning-800">
+                Customer payment has not been completed yet for these active or completed bookings.
+              </p>
+            </div>
+          </div>
+          <Button
+            size="xs"
+            variant={paymentFilter === 'Payment Pending' ? 'primary' : 'outline'}
+            className="shrink-0"
+            onClick={() =>
+              setPaymentFilter((prev) => (prev === 'Payment Pending' ? 'All' : 'Payment Pending'))
+            }
+          >
+            {paymentFilter === 'Payment Pending'
+              ? 'Show All Payments'
+              : `Check Payment Pending (${stats.paymentPendingCount})`}
+          </Button>
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
         <SearchBar
@@ -313,14 +375,25 @@ export function BookingsPage() {
           onChange={setStatus}
           size="sm"
         />
-        <div className="xl:ml-auto xl:w-48">
-          <Select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Filter by date range">
-            {DATE_RANGES.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.label}
-              </option>
-            ))}
-          </Select>
+        <div className="flex flex-col gap-2 sm:flex-row xl:ml-auto">
+          <div className="sm:w-48">
+            <Select value={paymentFilter} onChange={(e) => setPaymentFilter(e.target.value)} aria-label="Filter by payment status">
+              {PAYMENT_FILTERS.map((pf) => (
+                <option key={pf.id} value={pf.id}>
+                  {pf.id === 'Payment Pending' ? `${pf.label} (${stats.paymentPendingCount})` : pf.label}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="sm:w-40">
+            <Select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Filter by date range">
+              {DATE_RANGES.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.label}
+                </option>
+              ))}
+            </Select>
+          </div>
         </div>
       </div>
 
@@ -346,6 +419,7 @@ export function BookingsPage() {
                 onClick={() => {
                   setSearch('')
                   setStatus('All')
+                  setPaymentFilter('All')
                   setRange('all')
                 }}
               >
@@ -498,6 +572,12 @@ export function BookingsPage() {
                       {formatCurrency(selected.total)}
                     </p>
                   </div>
+                  {['Payment Pending', 'Pending', 'Unpaid'].includes(selected.paymentStatus) &&
+                  !['Cancelled', 'Rejected', 'Expired'].includes(selected.status) ? (
+                    <div className="rounded-xl border border-warning-200 bg-warning-50 px-3.5 py-2.5 text-xs text-warning-900">
+                      <strong>Payment pending:</strong> Customer has not completed payment for this booking yet.
+                    </div>
+                  ) : null}
                 </CardBody>
               </Card>
             </div>

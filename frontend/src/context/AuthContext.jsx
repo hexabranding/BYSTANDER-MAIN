@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import * as authService from '@/services/authService'
+import { disconnectSocket, initSocketConnection } from '@/services/socket'
 
 const AuthContext = createContext(null)
 
@@ -38,6 +39,15 @@ export function AuthProvider({ children }) {
       isMounted = false
     }
   }, [])
+
+  // Keep Socket.IO connection synchronized with authenticated user session
+  useEffect(() => {
+    if (user) {
+      initSocketConnection()
+    } else if (!loading) {
+      disconnectSocket()
+    }
+  }, [user, loading])
 
   // 2. Login via POST /api/auth/login
   const login = useCallback(async ({ identifier, email, password, role }) => {

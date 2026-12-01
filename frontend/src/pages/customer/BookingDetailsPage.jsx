@@ -17,6 +17,7 @@ import {
   RotateCw,
   ShieldAlert,
   ShieldCheck,
+  Siren,
   Smartphone,
   Star,
   UserRound,
@@ -47,13 +48,16 @@ import { Modal } from '@/components/common/Modal'
 import { FormField, Input, Select, Textarea } from '@/components/forms/FormField'
 import { CaregiverProfileModal } from '@/components/caregiver/CaregiverProfileModal'
 import { DirectCaregiverPicker } from '@/components/caregiver/DirectCaregiverPicker'
+import { SosIncidentOverview, SosTimelineList } from '@/components/common/SosIncidentDetails'
 import {
   bookingService,
   complaintService,
   reviewService,
   financeService,
+  sosService,
   onApplicantAdded,
   onCaregiverSelected,
+  onSosUpdated,
 } from '@/services'
 
 const isMongoObjectId = (id) => Boolean(id && typeof id === 'string' && /^[0-9a-fA-F]{24}$/.test(id))
@@ -99,6 +103,18 @@ export function BookingDetailsPage() {
   const [otpData, setOtpData] = useState(null)
   const [otpLoading, setOtpLoading] = useState(false)
   const [cooldownSeconds, setCooldownSeconds] = useState(0)
+  const [bookingSosList, setBookingSosList] = useState([])
+
+  const loadBookingSos = useCallback(async () => {
+    if (!id || !isMongoObjectId(id)) return
+    try {
+      const res = await sosService.getSosIncidents({ limit: 25 })
+      const matches = (res.incidents || []).filter((inc) => String(inc.bookingId) === String(id))
+      setBookingSosList(matches)
+    } catch {
+      // Non-blocking SOS lookup
+    }
+  }, [id])
 
   const loadBooking = useCallback(async () => {
     if (!id) return
@@ -116,9 +132,10 @@ export function BookingDetailsPage() {
 
   useEffect(() => {
     loadBooking()
-  }, [loadBooking])
+    loadBookingSos()
+  }, [loadBooking, loadBookingSos])
 
-  // Real-time listener for applicant additions and caregiver selection on broadcast bookings
+  // Real-time listener for applicant additions, caregiver selection, and SOS updates on this booking
   useEffect(() => {
     if (!id) return
     const unsubApplicant = onApplicantAdded((data) => {
@@ -136,11 +153,18 @@ export function BookingDetailsPage() {
       }
     })
 
+    const unsubSos = onSosUpdated((data) => {
+      if (!data?.bookingId || String(data.bookingId) === String(id)) {
+        loadBookingSos()
+      }
+    })
+
     return () => {
       unsubApplicant()
       unsubSelected()
+      if (typeof unsubSos === 'function') unsubSos()
     }
-  }, [id, loadBooking])
+  }, [id, loadBooking, loadBookingSos])
 
   useEffect(() => {
     if (cooldownSeconds <= 0) return
@@ -434,9 +458,9 @@ export function BookingDetailsPage() {
 
   const canCancel = booking.status === 'Pending' || booking.status === 'Confirmed'
   const canPay =
-    booking.status === 'Completed' &&
+    !['Cancelled', 'Expired', 'Rejected'].includes(booking.status) &&
     !isPaid &&
-    !['Paid', 'Settled', 'Refunded'].includes(booking.paymentStatus)
+    !['Paid', 'Settled', 'Released', 'Escrow Held', 'Refunded', 'Cancelled'].includes(booking.paymentStatus)
   const canSettle = booking.status === 'Completed' && booking.paymentStatus === 'Escrow Held'
   const canRate = booking.status === 'Completed' && isPaid && !booking.customerRating
   const hasCheckedIn = Boolean(booking.checkIn?.at) || ['In Progress', 'Completed'].includes(booking.status)
@@ -597,6 +621,7 @@ export function BookingDetailsPage() {
     })
     setPaying(false)
     setPayOpen(false)
+    await loadBooking()
     toast.success(isCompleted ? 'Payment settled!' : 'Payment secured in simulated escrow', {
       description: isCompleted
         ? 'Shift payment settled.'
@@ -811,7 +836,7 @@ export function BookingDetailsPage() {
         }
       />
 
-      {booking.status === 'Completed' && canPay && (
+      {canPay && (
         <Card className="border-2 border-amber-300 bg-amber-50 shadow-sm">
           <CardBody className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3">
@@ -820,10 +845,14 @@ export function BookingDetailsPage() {
               </span>
               <div>
                 <p className="text-sm font-bold text-amber-950">
-                  Service Completed — Payment Due
+                  {booking.status === 'Completed'
+                    ? 'Service Completed — Payment Due'
+                    : `Payment Pending (${booking.status})`}
                 </p>
                 <p className="mt-0.5 text-xs text-amber-800">
-                  Your caretaker has finished the shift. Please pay {formatCurrency(booking.total)} via Razorpay to settle the shift.
+                  {booking.status === 'Completed'
+                    ? `Your caretaker has finished the shift. Please pay ${formatCurrency(booking.total)} via UPI, Card, or Net Banking to settle the shift.`
+                    : `Payment is currently pending for this service. Choose UPI, Card, or Net Banking to pay ${formatCurrency(booking.total)} into protected escrow.`}
                 </p>
               </div>
             </div>
@@ -832,10 +861,10 @@ export function BookingDetailsPage() {
               size="sm"
               icon={ShieldCheck}
               className="bg-primary-700 hover:bg-primary-800 shrink-0 font-bold"
-              onClick={handlePayNow}
+              onClick={() => setPayOpen(true)}
               disabled={paying}
             >
-              {paying ? 'Opening Razorpay…' : `Pay ${formatCurrency(booking.total)} Now`}
+              {paying ? 'Processing…' : `Pay ${formatCurrency(booking.total)} Now`}
             </Button>
           </CardBody>
         </Card>
@@ -1336,6 +1365,34 @@ export function BookingDetailsPage() {
             </Card>
           )}
 
+          {bookingSosList.length > 0 ? (
+            <Card className="border-danger-200/80 shadow-sm">
+              <CardHeader
+                title="Emergency SOS & Operations Desk Updates"
+                subtitle="Real-time status, handler notes & resolution updates for this booking"
+                icon={Siren}
+                action={
+                  <Button variant="ghost" size="xs" icon={RotateCw} onClick={loadBookingSos}>
+                    Refresh
+                  </Button>
+                }
+              />
+              <CardBody className="space-y-5">
+                {bookingSosList.map((sosIncident) => (
+                  <div key={sosIncident.id} className="space-y-3 rounded-2xl border border-line bg-white p-4">
+                    <SosIncidentOverview incident={sosIncident} />
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-faint">
+                        All Admin & Incident Updates
+                      </p>
+                      <SosTimelineList timeline={sosIncident.timeline || []} />
+                    </div>
+                  </div>
+                ))}
+              </CardBody>
+            </Card>
+          ) : null}
+
           <div className="grid gap-6 sm:grid-cols-2">
             <Card>
               <CardHeader title="Service & patient" icon={UserRound} />
@@ -1507,9 +1564,11 @@ export function BookingDetailsPage() {
                   ? 'This booking has been fully paid and settled.'
                   : booking.paymentStatus === 'Refunded'
                     ? 'A refund was processed for this booking to your original payment method.'
-                    : booking.status === 'Completed'
-                      ? 'Service is completed. Please settle payment to finalize the shift.'
-                      : 'No advance payment needed. Payment is settled after the service is completed via UPI, Card, or Net Banking.'}
+                    : booking.paymentStatus === 'Escrow Held'
+                      ? 'Funds are securely held in escrow and will be released after shift completion.'
+                      : booking.status === 'Completed'
+                        ? 'Service is completed. Please settle payment via UPI, Card, or Net Banking to finalize the shift.'
+                        : 'Payment is pending. You can pay now via UPI, Card, or Net Banking into secure escrow, or settle after shift completion.'}
               </p>
               {canPay ? (
                 <Button className="w-full" icon={ShieldCheck} onClick={() => setPayOpen(true)}>

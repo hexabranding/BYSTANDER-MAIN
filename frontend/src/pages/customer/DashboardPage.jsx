@@ -8,7 +8,9 @@ import {
   Clock,
   MessageSquare,
   Receipt,
+  RefreshCw,
   ShieldAlert,
+  Siren,
   Stethoscope,
   Star,
   UserRound,
@@ -17,7 +19,7 @@ import {
 import { toast } from 'sonner'
 import { useAuth } from '@/context/AuthContext'
 import { useDocumentTitle } from '@/hooks/useUi'
-import { formatCurrency, formatDate, formatTime, relativeTime } from '@/utils/format'
+import { formatCurrency, formatDate, formatShortId, formatTime, relativeTime } from '@/utils/format'
 import { formatDuration } from '@/utils/duration'
 import { PageHeader } from '@/components/common/PageHeader'
 import { StatCard } from '@/components/common/StatCard'
@@ -28,9 +30,12 @@ import { Avatar } from '@/components/common/Avatar'
 import { ProgressBar } from '@/components/common/Tabs'
 import { EmptyState } from '@/components/common/States'
 import { RatingModal } from '@/components/booking/RatingModal'
+import { SosIncidentOverview, SosTimelineList } from '@/components/common/SosIncidentDetails'
 import { bookingService } from '@/services/bookingService'
 import { notificationService } from '@/services/notificationService'
 import { reviewService } from '@/services/reviewService'
+import { sosService } from '@/services/sosService'
+import { onSosUpdated } from '@/services/socket'
 
 const toneIcons = {
   success: CheckCircle2,
@@ -58,6 +63,8 @@ export function DashboardPage() {
   const { user } = useAuth()
   const [realBookings, setRealBookings] = useState([])
   const [realNotifications, setRealNotifications] = useState([])
+  const [sosIncidents, setSosIncidents] = useState([])
+  const [selectedSosId, setSelectedSosId] = useState('')
   const [rateTarget, setRateTarget] = useState(null)
 
   const firstName = (user?.name || user?.fullName || 'Customer').split(' ')[0]
@@ -67,9 +74,10 @@ export function DashboardPage() {
 
   const loadDashboard = useCallback(async () => {
     try {
-      const [bookingsRes, notificationsRes] = await Promise.allSettled([
+      const [bookingsRes, notificationsRes, sosRes] = await Promise.allSettled([
         bookingService.getBookings({ limit: 50 }),
         notificationService.getNotifications({ limit: 10 }),
+        sosService.getSosIncidents({ limit: 5 }),
       ])
 
       if (bookingsRes.status === 'fulfilled') {
@@ -77,6 +85,9 @@ export function DashboardPage() {
       }
       if (notificationsRes.status === 'fulfilled') {
         setRealNotifications(notificationsRes.value?.notifications || [])
+      }
+      if (sosRes.status === 'fulfilled') {
+        setSosIncidents(sosRes.value?.incidents || [])
       }
     } catch (err) {
       console.warn('[Customer Dashboard Load Error]', err)
@@ -86,6 +97,27 @@ export function DashboardPage() {
   useEffect(() => {
     loadDashboard()
   }, [loadDashboard])
+
+  useEffect(() => {
+    const unsubscribe = onSosUpdated(() => {
+      loadDashboard()
+    })
+    return () => {
+      if (typeof unsubscribe === 'function') unsubscribe()
+    }
+  }, [loadDashboard])
+
+  const activeSosIncident = useMemo(() => {
+    if (!sosIncidents.length) return null
+    if (selectedSosId) {
+      const match = sosIncidents.find((i) => i.id === selectedSosId)
+      if (match) return match
+    }
+    return (
+      sosIncidents.find((i) => i.status === 'Open' || i.status === 'Under Investigation') ||
+      sosIncidents[0]
+    )
+  }, [sosIncidents, selectedSosId])
 
   const caregiverFor = useCallback((b) => {
     if (!b) return null
@@ -300,6 +332,55 @@ export function DashboardPage() {
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
+          {activeSosIncident ? (
+            <Card className="border-danger-200/80 shadow-sm">
+              <CardHeader
+                title="Emergency SOS & Operations Desk Updates"
+                subtitle="Live updates from Operations Desk & Admin triage"
+                icon={Siren}
+                action={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button variant="ghost" size="xs" icon={RefreshCw} onClick={loadDashboard}>
+                      Refresh
+                    </Button>
+                    {activeSosIncident.bookingId ? (
+                      <Button to={`/customer/bookings/${activeSosIncident.bookingId}`} variant="outline" size="xs">
+                        Booking {formatShortId(activeSosIncident.bookingId)}
+                      </Button>
+                    ) : null}
+                  </div>
+                }
+              />
+              <CardBody className="space-y-4">
+                {sosIncidents.length > 1 ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {sosIncidents.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setSelectedSosId(item.id)}
+                        className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                          item.id === activeSosIncident.id
+                            ? 'border-primary-600 bg-primary-50 text-primary-800'
+                            : 'border-line bg-white text-muted hover:text-ink'
+                        }`}
+                      >
+                        {item.incidentNumber} · {item.status}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <SosIncidentOverview incident={activeSosIncident} />
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-faint">
+                    All Admin & Incident Updates
+                  </p>
+                  <SosTimelineList timeline={activeSosIncident.timeline || []} />
+                </div>
+              </CardBody>
+            </Card>
+          ) : null}
+
           {active ? (
             <Card>
               <CardHeader

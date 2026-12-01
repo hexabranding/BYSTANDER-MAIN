@@ -2,6 +2,7 @@ import { io } from 'socket.io-client';
 import { getAuthToken } from './apiClient.js';
 
 let socket = null;
+let lastAuthToken = null;
 
 /**
  * Returns the backend Socket server URL.
@@ -29,9 +30,10 @@ const getSocketUrl = () => {
  * @returns {import('socket.io-client').Socket}
  */
 export const initSocketConnection = (tokenOverride) => {
-  const token = tokenOverride || getAuthToken();
+  const token = tokenOverride || getAuthToken() || null;
 
-  if (socket && socket.connected) {
+  // Reuse active socket only if auth token matches what it connected with
+  if (socket && socket.connected && lastAuthToken === token) {
     return socket;
   }
 
@@ -40,6 +42,7 @@ export const initSocketConnection = (tokenOverride) => {
     socket = null;
   }
 
+  lastAuthToken = token;
   const socketUrl = getSocketUrl();
 
   socket = io(socketUrl, {
@@ -79,6 +82,7 @@ export const getSocket = () => socket;
  * Disconnects the socket.
  */
 export const disconnectSocket = () => {
+  lastAuthToken = null;
   if (socket) {
     socket.disconnect();
     socket = null;

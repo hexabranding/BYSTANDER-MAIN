@@ -42,7 +42,7 @@ import { useDocumentTitle } from '@/hooks/useUi'
 import { useAuth } from '@/context/AuthContext'
 import { cn } from '@/utils/cn'
 import { EASE } from '@/utils/motion'
-import { formatCompactCurrency, formatCurrency, formatDate, formatDateTime, formatNumber, formatShortId, relativeTime } from '@/utils/format'
+import { copyPhoneToClipboard, formatCompactCurrency, formatCurrency, formatDate, formatDateTime, formatNumber, formatShortId, formatTelHref, relativeTime } from '@/utils/format'
 import { StatCard } from '@/components/common/StatCard'
 import { SectionLabel } from '@/components/common/SectionLabel'
 import { Card, CardBody, CardHeader } from '@/components/common/Card'
@@ -92,6 +92,7 @@ export function DashboardPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [allSosList, setAllSosList] = useState([])
   const [sosLoaded, setSosLoaded] = useState(false)
+  const [pendingPaymentCustomers, setPendingPaymentCustomers] = useState([])
   const [showResolvedSos, setShowResolvedSos] = useState(false)
   const [selectedSos, setSelectedSos] = useState(null)
   const [sosActionLoading, setSosActionLoading] = useState(false)
@@ -127,6 +128,14 @@ export function DashboardPage() {
         if (mounted) setIsLoading(false)
       })
     fetchSosList()
+    adminService
+      .getCustomers({ limit: 100 })
+      .then((res) => {
+        if (mounted && res?.customers) {
+          setPendingPaymentCustomers(res.customers.filter((c) => (c.pendingPaymentCount || 0) > 0))
+        }
+      })
+      .catch(() => {})
     return () => {
       mounted = false
     }
@@ -190,6 +199,19 @@ export function DashboardPage() {
     if (showResolvedSos && sosLoaded) return allSosList
     return openSosList
   }, [showResolvedSos, sosLoaded, allSosList, openSosList])
+
+  const handleCallPhone = (phone, label = 'Customer') => {
+    if (!phone) {
+      toast.error('Phone number is unavailable for this contact.')
+      return
+    }
+    const copied = copyPhoneToClipboard(phone)
+    toast.success(`Calling ${label}: ${phone}`, {
+      description: copied
+        ? 'Opening dialer & copied phone number to clipboard.'
+        : 'Opening phone dialer…',
+    })
+  }
 
   const handleAssignSos = async (incident) => {
     if (!incident?.id || !isMongoObjectId(incident.id) || !user?.id) return
@@ -464,19 +486,20 @@ export function DashboardPage() {
                       </div>
                     </div>
 
-                    <div className="grid gap-3 rounded-xl border border-line bg-slate-50/80 p-3.5 text-xs sm:grid-cols-3">
-                      <div className="space-y-1">
+                    <div className="grid gap-3 rounded-xl border border-line bg-slate-50/80 p-3.5 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                      <div className="min-w-0 space-y-1">
                         <p className="text-[10px] font-bold uppercase tracking-wider text-faint">
                           Customer & Emergency Contact
                         </p>
-                        <p className="flex items-center gap-1.5 font-bold text-ink">
-                          <User className="h-3.5 w-3.5 text-primary-700" />
-                          {cust.name || incident.raisedBy || 'Customer'}
+                        <p className="flex flex-wrap items-center gap-1.5 font-bold text-ink">
+                          <User className="h-3.5 w-3.5 shrink-0 text-primary-700" />
+                          <span className="break-words">{cust.name || incident.raisedBy || 'Customer'}</span>
                           <span className="font-normal text-muted">({incident.userType || 'Customer'})</span>
                         </p>
                         {cust.phone ? (
                           <a
-                            href={`tel:${cust.phone}`}
+                            href={formatTelHref(cust.phone)}
+                            onClick={() => handleCallPhone(cust.phone, cust.name || 'Customer')}
                             className="inline-flex items-center gap-1.5 font-semibold text-primary-700 hover:underline"
                           >
                             <Phone className="h-3 w-3" />
@@ -498,7 +521,7 @@ export function DashboardPage() {
                         ) : null}
                       </div>
 
-                      <div className="space-y-1">
+                      <div className="min-w-0 space-y-1 break-words">
                         <p className="text-[10px] font-bold uppercase tracking-wider text-faint">
                           Patient, Caretaker & Address
                         </p>
@@ -525,7 +548,7 @@ export function DashboardPage() {
                         ) : null}
                       </div>
 
-                      <div className="space-y-1">
+                      <div className="min-w-0 space-y-1 break-words">
                         <p className="text-[10px] font-bold uppercase tracking-wider text-faint">
                           Live GPS Location Sent
                         </p>
@@ -911,6 +934,51 @@ export function DashboardPage() {
         </Card>
 
         <div className="space-y-6">
+          <Card className="border-warning-200">
+            <CardHeader
+              title="Payment pending customers"
+              subtitle="Customers with unpaid bookings"
+              action={
+                <Button to="/admin/customers" variant="link" size="sm" iconRight={ArrowRight}>
+                  Customers
+                </Button>
+              }
+            />
+            <CardBody className="divide-y divide-line p-0">
+              {pendingPaymentCustomers.length ? (
+                pendingPaymentCustomers.slice(0, 4).map((c) => (
+                  <Link
+                    key={c.id}
+                    to="/admin/customers"
+                    className="flex items-center gap-3 px-5 py-3 transition hover:bg-warning-50/60"
+                  >
+                    <Avatar src={c.avatar} name={c.name} size="sm" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-ink">{c.name}</p>
+                      <p className="truncate text-xs text-muted">
+                        {c.pendingPaymentCount} unpaid {c.pendingPaymentCount === 1 ? 'booking' : 'bookings'}
+                        {c.phone ? ` · ${c.phone}` : ''}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-xs font-bold tabular-nums text-warning-800">
+                        {formatCurrency(c.pendingPaymentAmount)}
+                      </p>
+                      <StatusBadge status="Payment Pending" size="sm" dot={false} />
+                    </div>
+                  </Link>
+                ))
+              ) : (
+                <EmptyState
+                  icon={CheckCircle2}
+                  title="No payment pending customers"
+                  description="All customer bookings are currently paid or settled."
+                  className="py-8"
+                />
+              )}
+            </CardBody>
+          </Card>
+
           <Card className="border-line">
             <CardHeader
               title="Pending verifications"
@@ -1025,26 +1093,34 @@ export function DashboardPage() {
         size="lg"
         footer={
           selectedSos ? (
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
-              <div className="flex flex-wrap gap-2">
-                <Button variant="ghost" onClick={() => setSelectedSos(null)} disabled={sosActionLoading}>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap">
+                <Button variant="ghost" className="w-full sm:w-auto" onClick={() => setSelectedSos(null)} disabled={sosActionLoading}>
                   Close
                 </Button>
-                {selectedSos.customerDetails?.phone ? (
+                {(selectedSos.customerDetails?.phone || selectedSos.raisedByDetails?.phone) ? (
                   <Button
                     variant="info"
                     icon={Phone}
-                    href={`tel:${selectedSos.customerDetails.phone}`}
+                    className="w-full sm:w-auto"
+                    href={formatTelHref(selectedSos.customerDetails?.phone || selectedSos.raisedByDetails?.phone)}
+                    onClick={() =>
+                      handleCallPhone(
+                        selectedSos.customerDetails?.phone || selectedSos.raisedByDetails?.phone,
+                        selectedSos.customerDetails?.name || selectedSos.raisedByDetails?.name || 'Customer',
+                      )
+                    }
                   >
                     Call Customer
                   </Button>
                 ) : null}
               </div>
               {selectedSos.status !== 'Resolved' && selectedSos.status !== 'False Alarm' ? (
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap">
                   {selectedSos.status === 'Open' ? (
                     <Button
                       variant="warning"
+                      className="w-full sm:w-auto"
                       loading={sosActionLoading}
                       onClick={() => handleAssignSos(selectedSos)}
                     >
@@ -1053,6 +1129,7 @@ export function DashboardPage() {
                   ) : null}
                   <Button
                     variant="outline"
+                    className="w-full sm:w-auto"
                     loading={sosActionLoading}
                     onClick={() => handleResolveSos('False Alarm')}
                   >
@@ -1061,6 +1138,7 @@ export function DashboardPage() {
                   <Button
                     variant="success"
                     icon={CheckCircle2}
+                    className="w-full sm:w-auto"
                     loading={sosActionLoading}
                     onClick={() => handleResolveSos('Resolved')}
                   >
@@ -1086,11 +1164,20 @@ export function DashboardPage() {
               <div className="rounded-xl border border-line bg-slate-50 p-3.5 text-xs space-y-1.5">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-faint">Customer & Emergency Contact</p>
                 <p className="text-sm font-bold text-ink">{selectedSos.customerDetails?.name || 'Customer'}</p>
-                {selectedSos.customerDetails?.phone ? (
+                {(selectedSos.customerDetails?.phone || selectedSos.raisedByDetails?.phone) ? (
                   <p className="text-primary-700 font-semibold">
                     Phone:{' '}
-                    <a href={`tel:${selectedSos.customerDetails.phone}`} className="hover:underline">
-                      {selectedSos.customerDetails.phone}
+                    <a
+                      href={formatTelHref(selectedSos.customerDetails?.phone || selectedSos.raisedByDetails?.phone)}
+                      onClick={() =>
+                        handleCallPhone(
+                          selectedSos.customerDetails?.phone || selectedSos.raisedByDetails?.phone,
+                          selectedSos.customerDetails?.name || selectedSos.raisedByDetails?.name || 'Customer',
+                        )
+                      }
+                      className="hover:underline"
+                    >
+                      {selectedSos.customerDetails?.phone || selectedSos.raisedByDetails?.phone}
                     </a>
                   </p>
                 ) : (
@@ -1107,9 +1194,23 @@ export function DashboardPage() {
                       {selectedSos.emergencyContactNotification.contactRelation
                         ? ` (${selectedSos.emergencyContactNotification.contactRelation})`
                         : ''}
-                      {selectedSos.emergencyContactNotification.contactPhone
-                        ? ` · ${selectedSos.emergencyContactNotification.contactPhone}`
-                        : ''}
+                      {selectedSos.emergencyContactNotification.contactPhone ? (
+                        <>
+                          {' · '}
+                          <a
+                            href={formatTelHref(selectedSos.emergencyContactNotification.contactPhone)}
+                            onClick={() =>
+                              handleCallPhone(
+                                selectedSos.emergencyContactNotification.contactPhone,
+                                selectedSos.emergencyContactNotification.contactName || 'Emergency Contact',
+                              )
+                            }
+                            className="font-semibold text-primary-700 hover:underline"
+                          >
+                            {selectedSos.emergencyContactNotification.contactPhone}
+                          </a>
+                        </>
+                      ) : null}
                     </p>
                   ) : (
                     <p>Not registered in customer profile</p>
@@ -1143,7 +1244,23 @@ export function DashboardPage() {
                   <strong className="text-ink">
                     {selectedSos.caregiverDetails?.name || 'Awaiting caretaker'}
                   </strong>
-                  {selectedSos.caregiverDetails?.phone ? ` · ${selectedSos.caregiverDetails.phone}` : ''}
+                  {selectedSos.caregiverDetails?.phone ? (
+                    <>
+                      {' · '}
+                      <a
+                        href={formatTelHref(selectedSos.caregiverDetails.phone)}
+                        onClick={() =>
+                          handleCallPhone(
+                            selectedSos.caregiverDetails.phone,
+                            selectedSos.caregiverDetails.name || 'Caretaker',
+                          )
+                        }
+                        className="font-semibold text-primary-700 hover:underline"
+                      >
+                        {selectedSos.caregiverDetails.phone}
+                      </a>
+                    </>
+                  ) : null}
                 </p>
                 <div className="border-t border-line pt-1.5">
                   <p className="font-semibold text-ink">Device GPS ({selectedSos.location?.label || 'Not shared'})</p>
@@ -1198,6 +1315,19 @@ export function DashboardPage() {
                 Add Note
               </Button>
             </form>
+
+            {selectedSos.resolution?.resolutionNotes ? (
+              <div className="rounded-xl border border-success-200 bg-success-50/70 p-3.5 text-xs">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-success-700">
+                  Resolution Summary ({selectedSos.status})
+                </p>
+                <p className="mt-1 font-semibold text-ink">{selectedSos.resolution.resolutionNotes}</p>
+                <p className="mt-1 text-muted">
+                  {selectedSos.resolution.resolvedBy ? `Closed by ${selectedSos.resolution.resolvedBy}` : 'Closed by Operations Desk'}
+                  {selectedSos.resolution.resolvedAt ? ` · ${formatDateTime(selectedSos.resolution.resolvedAt)}` : ''}
+                </p>
+              </div>
+            ) : null}
 
             {selectedSos.status !== 'Resolved' && selectedSos.status !== 'False Alarm' ? (
               <div>

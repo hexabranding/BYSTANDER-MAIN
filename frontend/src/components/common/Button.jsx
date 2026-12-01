@@ -7,6 +7,11 @@ const variants = {
   primary:
     'bg-primary-700 text-white shadow-[0_10px_25px_-14px_rgba(15,118,110,0.9)] hover:bg-primary-800 active:bg-primary-900',
   secondary: 'bg-mint-100 text-primary-800 hover:bg-mint-200 active:bg-mint-300',
+  soft: 'border border-primary-200 bg-primary-50 text-primary-700 shadow-xs hover:border-primary-300 hover:bg-primary-100 hover:text-primary-800 active:bg-primary-200',
+  info: 'border border-accent-200 bg-accent-50 text-accent-600 shadow-xs hover:border-accent-300 hover:bg-accent-100 hover:text-info-700 active:bg-accent-200',
+  warning: 'border border-warning-200 bg-warning-50 text-warning-700 shadow-xs hover:border-warning-300 hover:bg-warning-100 active:bg-warning-200',
+  success: 'bg-success-600 text-white shadow-[0_8px_20px_-12px_rgba(5,150,105,0.85)] hover:bg-success-700 active:bg-success-700',
+  successSoft: 'border border-success-200 bg-success-50 text-success-700 shadow-xs hover:border-success-300 hover:bg-success-100',
   accent: 'bg-accent-400 text-[#06263B] hover:bg-accent-500 hover:text-white',
   outline: 'border border-line-strong bg-white text-ink hover:border-primary-300 hover:text-primary-700',
   ghost: 'text-muted hover:bg-slate-100 hover:text-ink',

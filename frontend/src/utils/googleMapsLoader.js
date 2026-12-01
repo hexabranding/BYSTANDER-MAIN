@@ -16,6 +16,10 @@ export const getGoogleMapsApiKey = () => {
 };
 
 export const isGoogleMapsConfigured = () => {
+  const jsEnabled =
+    typeof import.meta !== 'undefined' &&
+    String(import.meta.env?.VITE_ENABLE_GOOGLE_MAPS_JS || '').toLowerCase() === 'true';
+  if (!jsEnabled) return false;
   const key = getGoogleMapsApiKey();
   return Boolean(key && key.length > 10 && !key.includes('your_'));
 };
@@ -76,7 +80,7 @@ export const loadGoogleMaps = (customKey) => {
 
     const script = document.createElement('script');
     script.type = 'text/javascript';
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&libraries=places,geometry,marker`;
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&libraries=places,geometry,marker&loading=async`;
     script.async = true;
     script.defer = true;
 

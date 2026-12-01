@@ -300,7 +300,7 @@ export function ComplaintsPage() {
       render: (c) => (
         <Button
           size="xs"
-          variant="outline"
+          variant="soft"
           icon={Eye}
           onClick={(e) => {
             e.stopPropagation()

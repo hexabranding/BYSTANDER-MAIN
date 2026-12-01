@@ -266,6 +266,11 @@ export const createBooking = async (customerId, bookingData) => {
     const localStart = getLocalTimeInTimezone(startDateTime, caregiverTz);
     const localEnd = getLocalTimeInTimezone(endDateTime, caregiverTz);
 
+    const isMultiDay =
+      bookingData.bookingType === 'daily' ||
+      bookingData.bookingType === 'monthly' ||
+      Number(bookingData.days) > 1;
+
     const dateException = caregiver.dateExceptions?.find((ex) => ex.date === localStart.dateStr);
 
     if (dateException) {
@@ -278,16 +283,19 @@ export const createBooking = async (customerId, bookingData) => {
         throw err;
       }
 
-      const fitsExceptionSlot = dateException.slots?.some(
-        (slot) => slot.start <= localStart.timeStr && slot.end >= localEnd.timeStr,
-      );
-      if (!fitsExceptionSlot) {
-        const err = new Error(
-          `Requested shift [${localStart.timeStr} – ${localEnd.timeStr}] falls outside caregiver available slots on ${localStart.dateStr}`,
+      // Slot containment check applies to single-day hourly shifts; multi-day daily/monthly shifts span across multiple days
+      if (!isMultiDay) {
+        const fitsExceptionSlot = dateException.slots?.some(
+          (slot) => slot.start <= localStart.timeStr && slot.end >= localEnd.timeStr,
         );
-        err.statusCode = 400;
-        err.name = 'ValidationError';
-        throw err;
+        if (!fitsExceptionSlot) {
+          const err = new Error(
+            `Requested shift [${localStart.timeStr} – ${localEnd.timeStr}] falls outside caregiver available slots on ${localStart.dateStr}`,
+          );
+          err.statusCode = 400;
+          err.name = 'ValidationError';
+          throw err;
+        }
       }
     } else {
       const weekdaySchedule = caregiver.weeklySchedule?.find((w) => w.day === localStart.day);
@@ -301,16 +309,19 @@ export const createBooking = async (customerId, bookingData) => {
         throw err;
       }
 
-      const fitsRegularSlot = weekdaySchedule.slots?.some(
-        (slot) => slot.start <= localStart.timeStr && slot.end >= localEnd.timeStr,
-      );
-      if (!fitsRegularSlot) {
-        const err = new Error(
-          `Requested shift [${localStart.timeStr} – ${localEnd.timeStr}] falls outside caregiver regular working hours on ${localStart.day}s`,
+      // Slot containment check applies to single-day hourly shifts; multi-day daily/monthly shifts span across multiple days
+      if (!isMultiDay) {
+        const fitsRegularSlot = weekdaySchedule.slots?.some(
+          (slot) => slot.start <= localStart.timeStr && slot.end >= localEnd.timeStr,
         );
-        err.statusCode = 400;
-        err.name = 'ValidationError';
-        throw err;
+        if (!fitsRegularSlot) {
+          const err = new Error(
+            `Requested shift [${localStart.timeStr} – ${localEnd.timeStr}] falls outside caregiver regular working hours on ${localStart.day}s`,
+          );
+          err.statusCode = 400;
+          err.name = 'ValidationError';
+          throw err;
+        }
       }
     }
 

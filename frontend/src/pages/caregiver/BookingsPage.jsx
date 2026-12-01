@@ -295,7 +295,7 @@ export function BookingsPage() {
         <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
           {canRate(row) ? (
             <Button
-              variant="outline"
+              variant="warning"
               size="xs"
               icon={Star}
               onClick={(e) => {
@@ -307,7 +307,7 @@ export function BookingsPage() {
             </Button>
           ) : null}
           <Button
-            variant="ghost"
+            variant="soft"
             size="xs"
             onClick={(e) => {
               e.stopPropagation()

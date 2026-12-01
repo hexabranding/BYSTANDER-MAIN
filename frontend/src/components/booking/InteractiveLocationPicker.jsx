@@ -107,6 +107,19 @@ export default function InteractiveLocationPicker({
   useEffect(() => {
     let isCancelled = false
 
+    // Intercept Google Maps billing or API key authorization failure
+    window.gm_authFailure = () => {
+      console.warn('[MapPicker] Google Maps billing/auth error. Gracefully falling back to Leaflet.');
+      if (isCancelled || !mapContainerRef.current) return;
+      if (googleMapRef.current) {
+        googleMapRef.current = null;
+        googleMarkerRef.current = null;
+        googleInfoWindowRef.current = null;
+      }
+      mapContainerRef.current.innerHTML = '';
+      initLeafletFallback();
+    };
+
     const initMap = async () => {
       if (!mapContainerRef.current) return
 
@@ -326,11 +339,8 @@ export default function InteractiveLocationPicker({
         marker.bindPopup(html).openPopup()
       }
 
-      marker.on('dragend', async () => {
-        const pos = marker.getLatLng()
-        const newLat = Number(pos.lat.toFixed(6))
-        const newLng = Number(pos.lng.toFixed(6))
-        isInternalMove.current = true
+      const resolveLeafletLocation = async (newLat, newLng) => {
+        setIsResolving(true)
         try {
           const res = await apiClient.get('/geo/reverse', { params: { lat: newLat, lng: newLng } })
           const geo = res?.data || res
@@ -339,8 +349,20 @@ export default function InteractiveLocationPicker({
             onLocationChange?.(newLat, newLng, geo)
             return
           }
-        } catch (_) {}
+        } catch (_) {
+          // Ignore reverse geocode failures and still return clicked/dragged coordinates
+        } finally {
+          setIsResolving(false)
+        }
         onLocationChange?.(newLat, newLng)
+      }
+
+      marker.on('dragend', async () => {
+        const pos = marker.getLatLng()
+        const newLat = Number(pos.lat.toFixed(6))
+        const newLng = Number(pos.lng.toFixed(6))
+        isInternalMove.current = true
+        await resolveLeafletLocation(newLat, newLng)
       })
 
       map.on('click', async (e) => {
@@ -348,16 +370,7 @@ export default function InteractiveLocationPicker({
         const newLat = Number(e.latlng.lat.toFixed(6))
         const newLng = Number(e.latlng.lng.toFixed(6))
         isInternalMove.current = true
-        try {
-          const res = await apiClient.get('/geo/reverse', { params: { lat: newLat, lng: newLng } })
-          const geo = res?.data || res
-          if (geo) {
-            showLeafletPopup(geo.placeName || geo.address, geo.formattedAddress)
-            onLocationChange?.(newLat, newLng, geo)
-            return
-          }
-        } catch (_) {}
-        onLocationChange?.(newLat, newLng)
+        await resolveLeafletLocation(newLat, newLng)
       })
 
       leafletMapRef.current = map
@@ -374,6 +387,9 @@ export default function InteractiveLocationPicker({
 
     return () => {
       isCancelled = true
+      if (window.gm_authFailure) {
+        window.gm_authFailure = null
+      }
       if (leafletMapRef.current) {
         leafletMapRef.current.remove()
         leafletMapRef.current = null
@@ -475,13 +491,13 @@ export default function InteractiveLocationPicker({
         />
 
         {/* Top-Left: Drag instruction pill */}
-        <div className="pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1.5 rounded-lg bg-white/95 px-2.5 py-1 text-[10px] font-semibold text-primary-900 shadow-sm border border-slate-200 backdrop-blur-xs">
+        <div className="pointer-events-none absolute top-2 left-2 z-[500] flex items-center gap-1.5 rounded-lg bg-white/95 px-2.5 py-1 text-[10px] font-semibold text-primary-900 shadow-sm border border-slate-200 backdrop-blur-xs">
           <Move className="h-3 w-3 text-primary-700 animate-pulse" />
           Drag pin onto your roof / building gate
         </div>
 
         {/* Top-Right: Satellite vs Streets layer switcher */}
-        <div className="absolute top-2 right-2 z-10 flex items-center overflow-hidden rounded-lg bg-white/95 p-0.5 shadow-md border border-slate-200 backdrop-blur-xs">
+        <div className="absolute top-2 right-2 z-[500] flex items-center overflow-hidden rounded-lg bg-white/95 p-0.5 shadow-md border border-slate-200 backdrop-blur-xs">
           <button
             type="button"
             onClick={() => handleModeChange('hybrid')}

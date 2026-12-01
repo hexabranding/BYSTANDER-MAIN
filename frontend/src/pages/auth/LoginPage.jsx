@@ -96,6 +96,7 @@ export function LoginPage({ adminOnly = false }) {
   const [customerStep, setCustomerStep] = useState('email') // 'email' | 'otp'
   const [customerEmail, setCustomerEmail] = useState(rememberedEmail || '')
   const [customerOtp, setCustomerOtp] = useState('')
+  const [customerDeliveryInfo, setCustomerDeliveryInfo] = useState(null)
   const [customerLoading, setCustomerLoading] = useState(false)
   const [customerUsePassword, setCustomerUsePassword] = useState(false)
 
@@ -112,8 +113,13 @@ export function LoginPage({ adminOnly = false }) {
       const res = await requestGuestOtp(clean, 'login')
       if (res.ok) {
         setCustomerStep('otp')
+        setCustomerDeliveryInfo(res.data)
+        const isFallback = res.data?.isSandboxFallback
+        const deliveredTo = res.data?.deliveredTo || clean
         toast.success('Verification code sent!', {
-          description: `Enter the 6-digit code sent to ${clean}`,
+          description: isFallback
+            ? `In test mode, code was sent to registered mail: ${deliveredTo}`
+            : `Enter the 6-digit code sent to ${clean}`,
         })
       } else {
         setStatusNotice(res.message || 'No customer account found with this email. Please sign up first.')
@@ -385,15 +391,26 @@ export function LoginPage({ adminOnly = false }) {
               <form onSubmit={handleVerifyCustomerOtp} className="space-y-4">
                 <div className="rounded-xl border border-primary-200 bg-primary-50/70 p-3.5 text-xs text-primary-950 flex items-center justify-between">
                   <div className="min-w-0 pr-2">
-                    <p className="text-[11px] text-primary-800">Verification code sent to:</p>
-                    <p className="font-bold truncate text-primary-950">{customerEmail}</p>
+                    <p className="text-[11px] text-primary-800">
+                      {customerDeliveryInfo?.isSandboxFallback
+                        ? 'Verification code sent to registered test email:'
+                        : 'Verification code sent to:'}
+                    </p>
+                    <p className="font-bold truncate text-primary-950">
+                      {customerDeliveryInfo?.deliveredTo || customerEmail}
+                    </p>
+                    {customerDeliveryInfo?.isSandboxFallback && (
+                      <p className="text-[10px] text-amber-700 mt-0.5">
+                        (Resend Sandbox: Code for {customerEmail} was routed to {customerDeliveryInfo.deliveredTo})
+                      </p>
+                    )}
                   </div>
                   <button
                     type="button"
                     onClick={() => {
                       setCustomerStep('email')
                       setCustomerOtp('')
-                      setCustomerDevOtp('')
+                      setCustomerDeliveryInfo(null)
                     }}
                     className="shrink-0 font-bold text-primary-800 hover:underline text-xs"
                   >

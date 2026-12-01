@@ -94,6 +94,17 @@ export function AmbulanceMap({
   useEffect(() => {
     let isCancelled = false
 
+    window.gm_authFailure = () => {
+      if (isCancelled || !mapContainerRef.current) return
+      googleMapRef.current = null
+      googleUserMarkerRef.current = null
+      googleCircleRef.current = null
+      googleAmbulanceMarkersRef.current = []
+      googleInfoWindowRef.current = null
+      mapContainerRef.current.innerHTML = ''
+      initLeafletFallback()
+    }
+
     const initMap = async () => {
       if (!mapContainerRef.current) return
 
@@ -150,6 +161,9 @@ export function AmbulanceMap({
 
     return () => {
       isCancelled = true
+      if (window.gm_authFailure) {
+        window.gm_authFailure = null
+      }
       if (leafletMapRef.current) {
         leafletMapRef.current.remove()
         leafletMapRef.current = null

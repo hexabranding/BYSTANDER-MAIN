@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import crypto from 'crypto';
-import { User, CustomerProfile, CaregiverProfile, Document, Service, Blacklist, Ambulance } from '../models/index.js';
+import { User, CustomerProfile, CaregiverProfile, Document, Service, Blacklist, Ambulance, OtpToken } from '../models/index.js';
 import { getPlatformPricingSettings } from './pricingService.js';
 import { hashPassword, comparePassword, generateToken, sanitizeUser, formatAccountStatusMessage } from '../utils/auth.js';
 import { generateNumericOtp } from '../utils/otpUtils.js';
@@ -484,12 +484,24 @@ export const requestGuestOtp = async (email, mode = 'any') => {
   }
 
   const otp = generateNumericOtp();
-  const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes
+  const expiresAtMs = Date.now() + 10 * 60 * 1000; // 10 minutes
+  const expiresAtDate = new Date(expiresAtMs);
 
+  // Persist OTP in MongoDB so server restarts or nodemon file edits never invalidate the code
+  if (mongoose.connection?.readyState === 1) {
+    await OtpToken.findOneAndUpdate(
+      { email: cleanEmail },
+      { otp, expiresAt: expiresAtDate, attempts: 0, verified: false },
+      { upsert: true, returnDocument: 'after' }
+    ).catch((e) => console.warn('[OTP DB Sync Warn]', e.message));
+  }
+
+  // Sync with memory cache for lightning-fast reads
   GUEST_OTP_CACHE.set(cleanEmail, {
     otp,
-    expiresAt,
+    expiresAt: expiresAtMs,
     attempts: 0,
+    verified: false,
   });
 
   console.log(`[Guest OTP Dispatch] Code for ${cleanEmail} (mode: ${mode}): ${otp}`);
@@ -504,15 +516,22 @@ export const requestGuestOtp = async (email, mode = 'any') => {
     });
   } catch (err) {
     console.error(`[Guest OTP Dispatch Error] Failed to send email to ${cleanEmail}:`, err.message);
+    emailDelivery = { success: false, error: err.message };
   }
+
+  const deliveredTo = emailDelivery.deliveredTo || cleanEmail;
+  const isSandboxFallback = Boolean(emailDelivery.isSandboxFallback);
+
+  const message = isSandboxFallback
+    ? `Verification code sent to registered test email ${deliveredTo} (for ${cleanEmail}). In Resend test mode, emails are routed to your registered developer account.`
+    : `Verification code sent to ${cleanEmail}`;
 
   return {
     email: cleanEmail,
-    message: emailDelivery.success
-      ? `Verification code sent to ${cleanEmail}`
-      : `Verification code generated for ${cleanEmail}`,
+    deliveredTo,
+    isSandboxFallback,
+    message,
     emailSent: emailDelivery.success,
-    emailError: emailDelivery.error,
     devOtp: process.env.NODE_ENV !== 'production' ? otp : undefined,
   };
 };
@@ -532,10 +551,33 @@ export const validateGuestOtp = async (email, otp) => {
   const cleanEmail = email.toLowerCase().trim();
   const cleanOtp = String(otp).trim();
 
-  const record = GUEST_OTP_CACHE.get(cleanEmail);
+  // Try in-memory cache first, fallback to MongoDB
+  let record = GUEST_OTP_CACHE.get(cleanEmail);
+  if (!record && mongoose.connection?.readyState === 1) {
+    try {
+      const dbDoc = await OtpToken.findOne({ email: cleanEmail });
+      if (dbDoc) {
+        record = {
+          otp: dbDoc.otp,
+          expiresAt: new Date(dbDoc.expiresAt).getTime(),
+          attempts: dbDoc.attempts || 0,
+          verified: dbDoc.verified || false,
+        };
+        GUEST_OTP_CACHE.set(cleanEmail, record);
+      }
+    } catch (e) {
+      console.warn('[OTP DB Read Warn]', e.message);
+    }
+  }
+
   const isDevMasterOtp = process.env.NODE_ENV !== 'production' && cleanOtp === '123456';
 
+  console.log(
+    `[Guest OTP Verification] Attempt for ${cleanEmail}: entered "${cleanOtp}", active OTP in memory: "${record?.otp || 'none'}"`
+  );
+
   if (!record && !isDevMasterOtp) {
+    console.warn(`[Guest OTP Verification] No active OTP found in cache or DB for ${cleanEmail}.`);
     const err = new Error(
       'No active verification code found for this email, or the code has expired. Please request a new code.'
     );
@@ -547,6 +589,9 @@ export const validateGuestOtp = async (email, otp) => {
   if (record) {
     if (Date.now() > record.expiresAt) {
       GUEST_OTP_CACHE.delete(cleanEmail);
+      if (mongoose.connection?.readyState === 1) {
+        await OtpToken.deleteOne({ email: cleanEmail }).catch(() => {});
+      }
       const err = new Error('Verification code has expired. Please request a new code.');
       err.statusCode = 400;
       err.name = 'ValidationError';
@@ -555,6 +600,9 @@ export const validateGuestOtp = async (email, otp) => {
 
     if (record.attempts >= 5) {
       GUEST_OTP_CACHE.delete(cleanEmail);
+      if (mongoose.connection?.readyState === 1) {
+        await OtpToken.deleteOne({ email: cleanEmail }).catch(() => {});
+      }
       const err = new Error('Too many failed verification attempts. Please request a new code.');
       err.statusCode = 429;
       err.name = 'RateLimitError';
@@ -563,14 +611,20 @@ export const validateGuestOtp = async (email, otp) => {
 
     if (record.otp !== cleanOtp && !isDevMasterOtp) {
       record.attempts += 1;
+      if (mongoose.connection?.readyState === 1) {
+        await OtpToken.updateOne({ email: cleanEmail }, { $inc: { attempts: 1 } }).catch(() => {});
+      }
       const err = new Error('Incorrect verification code. Please check your email and try again.');
       err.statusCode = 400;
       err.name = 'ValidationError';
       throw err;
     }
 
-    // Mark as verified in cache so Step 3 can confirm verification
+    // Mark as verified in cache and DB so subsequent steps confirm verification
     record.verified = true;
+    if (mongoose.connection?.readyState === 1) {
+      await OtpToken.updateOne({ email: cleanEmail }, { verified: true }).catch(() => {});
+    }
   }
 
   return {
@@ -603,10 +657,33 @@ export const verifyGuestOtp = async (email, otp, password, mode = 'any') => {
     }
   }
 
-  const record = GUEST_OTP_CACHE.get(cleanEmail);
+  // Try in-memory cache first, fallback to MongoDB
+  let record = GUEST_OTP_CACHE.get(cleanEmail);
+  if (!record && mongoose.connection?.readyState === 1) {
+    try {
+      const dbDoc = await OtpToken.findOne({ email: cleanEmail });
+      if (dbDoc) {
+        record = {
+          otp: dbDoc.otp,
+          expiresAt: new Date(dbDoc.expiresAt).getTime(),
+          attempts: dbDoc.attempts || 0,
+          verified: dbDoc.verified || false,
+        };
+        GUEST_OTP_CACHE.set(cleanEmail, record);
+      }
+    } catch (e) {
+      console.warn('[OTP DB Read Warn]', e.message);
+    }
+  }
+
   const isDevMasterOtp = process.env.NODE_ENV !== 'production' && cleanOtp === '123456';
 
+  console.log(
+    `[Guest OTP Verification] Attempt for ${cleanEmail}: entered "${cleanOtp}", active OTP: "${record?.otp || 'none'}"`
+  );
+
   if (!record && !isDevMasterOtp) {
+    console.warn(`[Guest OTP Verification] No active OTP found in cache or DB for ${cleanEmail}.`);
     const err = new Error(
       'No active verification code found for this email, or the code has expired. Please request a new code.'
     );
@@ -618,6 +695,9 @@ export const verifyGuestOtp = async (email, otp, password, mode = 'any') => {
   if (record) {
     if (Date.now() > record.expiresAt) {
       GUEST_OTP_CACHE.delete(cleanEmail);
+      if (mongoose.connection?.readyState === 1) {
+        await OtpToken.deleteOne({ email: cleanEmail }).catch(() => {});
+      }
       const err = new Error('Verification code has expired. Please request a new code.');
       err.statusCode = 400;
       err.name = 'ValidationError';
@@ -626,6 +706,9 @@ export const verifyGuestOtp = async (email, otp, password, mode = 'any') => {
 
     if (record.attempts >= 5) {
       GUEST_OTP_CACHE.delete(cleanEmail);
+      if (mongoose.connection?.readyState === 1) {
+        await OtpToken.deleteOne({ email: cleanEmail }).catch(() => {});
+      }
       const err = new Error('Too many failed verification attempts. Please request a new code.');
       err.statusCode = 429;
       err.name = 'RateLimitError';
@@ -634,13 +717,23 @@ export const verifyGuestOtp = async (email, otp, password, mode = 'any') => {
 
     if (!record.verified && record.otp !== cleanOtp && !isDevMasterOtp) {
       record.attempts += 1;
+      if (mongoose.connection?.readyState === 1) {
+        await OtpToken.updateOne({ email: cleanEmail }, { $inc: { attempts: 1 } }).catch(() => {});
+      }
+      console.warn(
+        `[Guest OTP Verification] Incorrect OTP for ${cleanEmail}. Expected: "${record.otp}", Received: "${cleanOtp}"`
+      );
       const err = new Error('Incorrect verification code. Please check your email and try again.');
       err.statusCode = 400;
       err.name = 'ValidationError';
       throw err;
     }
 
+    // Clean up OTP on success
     GUEST_OTP_CACHE.delete(cleanEmail);
+    if (mongoose.connection?.readyState === 1) {
+      await OtpToken.deleteOne({ email: cleanEmail }).catch(() => {});
+    }
   }
 
   let user = await User.findOne({ email: cleanEmail });

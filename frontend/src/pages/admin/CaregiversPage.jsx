@@ -413,17 +413,17 @@ export function CaregiversPage() {
         const isBanned = c.isBlocked || c.isSuspended || c.status === 'blocked' || c.status === 'suspended'
         return (
           <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
-            <Button size="xs" variant="outline" icon={Eye} onClick={() => setViewingId(c.id)}>
+            <Button size="xs" variant="soft" icon={Eye} onClick={() => setViewingId(c.id)}>
               View
             </Button>
             {c.verificationStatus !== 'Verified' && !isBanned ? (
-              <Button size="xs" variant="primary" icon={BadgeCheck} onClick={() => requestApprove(c)}>
+              <Button size="xs" variant="success" icon={BadgeCheck} onClick={() => requestApprove(c)}>
                 Approve
               </Button>
             ) : (
               <Button
                 size="xs"
-                variant={isBanned ? 'outline' : 'dangerGhost'}
+                variant={isBanned ? 'successSoft' : 'dangerGhost'}
                 onClick={() => handleOpenSuspend(c)}
               >
                 {isBanned ? 'Reinstate' : 'Suspend'}

@@ -281,7 +281,7 @@ export function HospitalsPage() {
         <div className="flex items-center justify-end gap-1.5">
           <Button
             size="xs"
-            variant="outline"
+            variant="soft"
             icon={Eye}
             onClick={(e) => {
               e.stopPropagation()
@@ -365,8 +365,8 @@ export function HospitalsPage() {
               t === 'All'
                 ? stats.total
                 : t === 'Active'
-                ? stats.active
-                : stats.onHold,
+                  ? stats.active
+                  : stats.onHold,
           }))}
           active={tab}
           onChange={setTab}

@@ -237,7 +237,7 @@ export function NursingStudentsPage() {
       render: (s) => (
         <Button
           size="xs"
-          variant="outline"
+          variant="soft"
           icon={Eye}
           onClick={(e) => {
             e.stopPropagation()

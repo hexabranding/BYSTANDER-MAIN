@@ -317,6 +317,7 @@ export function PayoutsPage() {
           {p.status !== 'Settled' ? (
             <Button
               size="xs"
+              variant="success"
               icon={Check}
               loading={isSettling && approvingId === p.id}
               onClick={(e) => {
@@ -329,7 +330,7 @@ export function PayoutsPage() {
           ) : null}
           <Button
             size="xs"
-            variant="outline"
+            variant="soft"
             icon={Eye}
             onClick={(e) => {
               e.stopPropagation()

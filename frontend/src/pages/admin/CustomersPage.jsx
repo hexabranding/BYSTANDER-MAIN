@@ -320,7 +320,7 @@ export function CustomersPage() {
           <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
             <Button
               size="xs"
-              variant="outline"
+              variant="soft"
               icon={Eye}
               onClick={() => setViewingId(c.id)}
             >
@@ -328,7 +328,7 @@ export function CustomersPage() {
             </Button>
             <Button
               size="xs"
-              variant={isBanned ? 'outline' : 'dangerGhost'}
+              variant={isBanned ? 'successSoft' : 'dangerGhost'}
               onClick={() => handleOpenSuspendModal(c)}
             >
               {isBanned ? 'Reinstate' : 'Suspend'}

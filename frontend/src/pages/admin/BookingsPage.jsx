@@ -259,7 +259,7 @@ export function BookingsPage() {
       render: (b) => (
         <Button
           size="xs"
-          variant="outline"
+          variant="soft"
           icon={Eye}
           onClick={(e) => {
             e.stopPropagation()

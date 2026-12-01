@@ -19,6 +19,7 @@ export function RegisterCustomerPage() {
   const [step, setStep] = useState('email') // 'email' | 'otp' | 'password'
   const [email, setEmail] = useState(rememberedEmail || '')
   const [otp, setOtp] = useState('')
+  const [deliveryInfo, setDeliveryInfo] = useState(null)
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -41,8 +42,13 @@ export function RegisterCustomerPage() {
       const res = await requestGuestOtp(cleanEmail, 'signup')
       if (res.ok) {
         setStep('otp')
+        setDeliveryInfo(res.data)
+        const isFallback = res.data?.isSandboxFallback
+        const deliveredTo = res.data?.deliveredTo || cleanEmail
         toast.success('Verification code sent!', {
-          description: `Enter the 6-digit code sent to ${cleanEmail}`,
+          description: isFallback
+            ? `In test mode, code was sent to registered mail: ${deliveredTo}`
+            : `Enter the 6-digit code sent to ${cleanEmail}`,
         })
       } else {
         setStatusNotice(res.message || 'An account already exists with this email. Please sign in instead.')
@@ -266,14 +272,24 @@ export function RegisterCustomerPage() {
           <form onSubmit={handleVerifyOtp} className="space-y-4">
             <div className="rounded-xl border border-primary-200 bg-primary-50/70 p-3.5 text-xs text-primary-950 flex items-center justify-between">
               <div className="min-w-0 pr-2">
-                <p className="text-[11px] text-primary-800">Verification code sent to:</p>
-                <p className="font-bold truncate text-primary-950">{email}</p>
+                <p className="text-[11px] text-primary-800">
+                  {deliveryInfo?.isSandboxFallback
+                    ? 'Verification code sent to registered test email:'
+                    : 'Verification code sent to:'}
+                </p>
+                <p className="font-bold truncate text-primary-950">{deliveryInfo?.deliveredTo || email}</p>
+                {deliveryInfo?.isSandboxFallback && (
+                  <p className="text-[10px] text-amber-700 mt-0.5">
+                    (Resend Sandbox: Code for {email} was routed to {deliveryInfo.deliveredTo})
+                  </p>
+                )}
               </div>
               <button
                 type="button"
                 onClick={() => {
                   setStep('email')
                   setOtp('')
+                  setDeliveryInfo(null)
                 }}
                 className="shrink-0 font-bold text-primary-800 hover:underline text-xs"
               >

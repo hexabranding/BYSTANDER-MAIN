@@ -133,11 +133,12 @@ export const parseLocalDateTimeToUTC = (
  * @returns {{ day: string, dateStr: string, timeStr: string }}
  */
 export const getLocalTimeInTimezone = (utcDate, tz = 'Asia/Kolkata') => {
+  const d = utcDate instanceof Date ? utcDate : new Date(utcDate);
   const weekdayFormatter = new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
     weekday: 'short',
   });
-  const day = weekdayFormatter.format(utcDate);
+  const day = weekdayFormatter.format(d);
 
   const dateFormatter = new Intl.DateTimeFormat('en-CA', {
     timeZone: tz,
@@ -145,7 +146,7 @@ export const getLocalTimeInTimezone = (utcDate, tz = 'Asia/Kolkata') => {
     month: '2-digit',
     day: '2-digit',
   });
-  const dateStr = dateFormatter.format(utcDate);
+  const dateStr = dateFormatter.format(d);
 
   const timeFormatter = new Intl.DateTimeFormat('en-GB', {
     timeZone: tz,
@@ -153,7 +154,7 @@ export const getLocalTimeInTimezone = (utcDate, tz = 'Asia/Kolkata') => {
     minute: '2-digit',
     hour12: false,
   });
-  const timeStr = timeFormatter.format(utcDate);
+  const timeStr = timeFormatter.format(d);
 
   return { day, dateStr, timeStr };
 };
@@ -165,7 +166,10 @@ export const getLocalTimeInTimezone = (utcDate, tz = 'Asia/Kolkata') => {
  * @returns {number}
  */
 export const calculateTotalHours = (startUtc, endUtc) => {
-  const diffMs = endUtc.getTime() - startUtc.getTime();
+  const startMs = startUtc instanceof Date ? startUtc.getTime() : new Date(startUtc).getTime();
+  const endMs = endUtc instanceof Date ? endUtc.getTime() : new Date(endUtc).getTime();
+  if (isNaN(startMs) || isNaN(endMs)) return 0;
+  const diffMs = endMs - startMs;
   return Math.round((diffMs / (1000 * 60 * 60)) * 100) / 100;
 };
 

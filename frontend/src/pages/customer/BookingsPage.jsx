@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CalendarDays, ClipboardList, CreditCard, MessageSquare, Plus, SearchX, Star } from 'lucide-react'
+import { CalendarDays, ClipboardList, CreditCard, Eye, MessageSquare, Plus, SearchX, Star } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/context/AuthContext'
 import { useData } from '@/context/DataContext'
@@ -293,21 +293,21 @@ export function BookingsPage() {
       render: (b) => (
         <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
           {canPay(b) ? (
-            <Button size="xs" icon={CreditCard} onClick={() => handlePay(b)}>
+            <Button size="xs" variant="success" icon={CreditCard} onClick={() => handlePay(b)}>
               Pay
             </Button>
           ) : null}
           {canRate(b) ? (
-            <Button size="xs" variant="outline" icon={Star} onClick={() => setRateTarget(b)}>
+            <Button size="xs" variant="warning" icon={Star} onClick={() => setRateTarget(b)}>
               Rate
             </Button>
           ) : null}
           {b.status !== 'Cancelled' ? (
-            <Button size="xs" variant="outline" icon={MessageSquare} onClick={() => handleMessage(b)}>
+            <Button size="xs" variant="info" icon={MessageSquare} onClick={() => handleMessage(b)}>
               Message
             </Button>
           ) : null}
-          <Button size="xs" variant="outline" onClick={() => navigate(`/customer/bookings/${b.id}`)}>
+          <Button size="xs" variant="soft" icon={Eye} onClick={() => navigate(`/customer/bookings/${b.id}`)}>
             View
           </Button>
         </div>

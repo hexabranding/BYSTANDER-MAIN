@@ -348,7 +348,7 @@ export function InvoicesPage() {
       align: 'right',
       sortable: false,
       render: (b) => (
-        <Button size="xs" variant="outline" onClick={() => setSelected(b)}>
+        <Button size="xs" variant="soft" onClick={() => setSelected(b)}>
           View
         </Button>
       ),

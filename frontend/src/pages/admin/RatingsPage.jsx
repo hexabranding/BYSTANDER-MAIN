@@ -255,7 +255,7 @@ export function RatingsPage() {
       render: (r) => (
         <Button
           size="xs"
-          variant="outline"
+          variant="soft"
           onClick={(e) => {
             e.stopPropagation()
             setViewing(r)
@@ -324,7 +324,7 @@ export function RatingsPage() {
       render: (r) => (
         <Button
           size="xs"
-          variant="outline"
+          variant="soft"
           onClick={(e) => {
             e.stopPropagation()
             setViewing(r)

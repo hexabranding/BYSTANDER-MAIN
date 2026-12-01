@@ -104,10 +104,16 @@ const TIME_OPTIONS = Array.from({ length: 31 }, (_, i) => {
   return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`
 })
 
-const todayISO = () => new Date().toISOString().slice(0, 10)
+const todayISO = () => {
+  const d = new Date()
+  const year = d.getFullYear()
+  const month = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
 
 const getNextUpcomingTime = () => {
-  const now = new Date(Date.now() + 20 * 60 * 1000)
+  const now = new Date(Date.now() + 30 * 60 * 1000)
   const mins = now.getMinutes()
   const roundedMins = mins <= 30 ? 30 : 60
   if (roundedMins === 60) {
@@ -117,8 +123,11 @@ const getNextUpcomingTime = () => {
   }
   const hours = String(now.getHours()).padStart(2, '0')
   const m = String(now.getMinutes()).padStart(2, '0')
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
   return {
-    date: now.toISOString().slice(0, 10),
+    date: `${year}-${month}-${day}`,
     startTime: `${hours}:${m}`,
   }
 }
@@ -452,8 +461,17 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
         }
         return settingValid
       }
-      case 'schedule':
-        return Boolean(form.date) && Boolean(form.startTime) && Number(form.hours) >= 2
+      case 'schedule': {
+        const bType = form.bookingType || 'hourly'
+        const hasDateAndTime = Boolean(form.date) && Boolean(form.startTime)
+        if (bType === 'daily') {
+          return hasDateAndTime && Number(form.days || days) >= 1
+        }
+        if (bType === 'monthly') {
+          return hasDateAndTime
+        }
+        return hasDateAndTime && Number(form.hours || hours) >= 2
+      }
       case 'instructions':
         return true
       case 'price':
@@ -984,7 +1002,7 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
       const [year, month, day] = targetDate.split('-').map(Number)
       let localStartDate = new Date(year, month - 1, day, startHour, startMin, 0)
 
-      if (isNaN(localStartDate.getTime()) || localStartDate.getTime() <= Date.now()) {
+      if (isNaN(localStartDate.getTime()) || localStartDate.getTime() <= Date.now() + 5 * 60 * 1000) {
         const upcoming = getNextUpcomingTime()
         const [uH, uM] = upcoming.startTime.split(':').map(Number)
         const [uY, uMo, uD] = upcoming.date.split('-').map(Number)
@@ -1187,7 +1205,11 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
               <div>
                 <span className="text-faint">Duration:</span>{' '}
                 <strong className="font-semibold text-ink">
-                  {form.bookingType === 'daily' ? `${days} day${days > 1 ? 's' : ''}` : `${form.hours} hrs`}
+                  {form.bookingType === 'daily'
+                    ? `${days} day${days > 1 ? 's' : ''}`
+                    : form.bookingType === 'monthly'
+                      ? '30-Day Package'
+                      : `${form.hours || 2} hrs`}
                 </strong>
               </div>
             </div>
@@ -1397,7 +1419,7 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
                           id="patient-age"
                           min={1}
                           max={120}
-                          placeholder="e.g. 44"
+                          placeholder="44"
                           value={form.patientAge}
                           onChange={(e) => {
                             const val = e.target.value
@@ -1846,7 +1868,15 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
                             <button
                               key={m.id}
                               type="button"
-                              onClick={() => set({ bookingType: m.id })}
+                              onClick={() => {
+                                const newType = m.id
+                                set({
+                                  bookingType: newType,
+                                  ...(newType === 'daily' ? { days: Number(form.days) || 1 } : {}),
+                                  ...(newType === 'monthly' ? { days: 30 } : {}),
+                                  ...(newType === 'hourly' ? { hours: Number(form.hours) || 2 } : {}),
+                                })
+                              }}
                               className={cn(
                                 'flex flex-col items-start rounded-xl border p-3.5 text-left transition-all',
                                 active
@@ -2224,22 +2254,39 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
                     <CardBody className="space-y-4">
                       <PriceBreakdown
                         items={
-                          discountAmount > 0
+                          form.bookingType === 'daily'
                             ? [
-                              {
-                                label:
-                                  form.bookingType === 'daily'
-                                    ? `${days} Days Shift (${formatCurrency(baseDaily)}/day base)`
-                                    : '30-Day Monthly Care Package',
-                                amount: grossShiftAmount,
-                              },
-                              {
-                                label: 'Multi-Day Progressive Discount',
-                                amount: -discountAmount,
-                                meta: 'Special multi-day booking discount applied',
-                              },
-                            ]
-                            : []
+                                {
+                                  label: `${days} ${days === 1 ? 'Day' : 'Days'} Shift (${formatCurrency(baseDaily)}/day base)`,
+                                  amount: grossShiftAmount,
+                                },
+                                ...(discountAmount > 0
+                                  ? [
+                                      {
+                                        label: 'Multi-Day Progressive Discount',
+                                        amount: -discountAmount,
+                                        meta: 'Special multi-day booking discount applied',
+                                      },
+                                    ]
+                                  : []),
+                              ]
+                            : form.bookingType === 'monthly'
+                              ? [
+                                  {
+                                    label: '30-Day Monthly Care Package',
+                                    amount: grossShiftAmount,
+                                  },
+                                  ...(discountAmount > 0
+                                    ? [
+                                        {
+                                          label: 'Monthly Package Discount',
+                                          amount: -discountAmount,
+                                          meta: 'Comprehensive care package discount applied',
+                                        },
+                                      ]
+                                    : []),
+                                ]
+                              : []
                         }
                         baseRate={rate}
                         hours={hours}
@@ -2290,7 +2337,13 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
                         {
                           icon: CalendarDays,
                           label: 'Schedule',
-                          value: `${formatDate(form.date, { long: true })} · ${form.startTime} · ${formatDuration(form.hours)}`,
+                          value: `${formatDate(form.date, { long: true })} · ${form.startTime} · ${
+                            form.bookingType === 'daily'
+                              ? `${days} ${days === 1 ? 'Day' : 'Days'} Shift`
+                              : form.bookingType === 'monthly'
+                                ? '30-Day Monthly Care Package'
+                                : formatDuration(form.hours || 2)
+                          }`,
                         },
                         { icon: Sparkles, label: 'Selection Mode', value: 'Multi-Caretaker Offers · You Choose Best Match' },
                         {

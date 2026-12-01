@@ -111,8 +111,17 @@ export const validateCreateBooking = (req, res, next) => {
     }
 
     const durationHours = (parsedEnd.getTime() - parsedStart.getTime()) / (1000 * 60 * 60);
-    if (durationHours > 24) {
-      errors.push('A single booking engagement duration cannot exceed 24 hours');
+    const bookingType = req.body?.bookingType || 'hourly';
+    const isMultiDay = bookingType === 'daily' || bookingType === 'monthly' || Number(req.body?.days) > 1;
+
+    // Hourly engagements are capped at 24 hours. Multi-day/monthly engagements are capped at 60 days (1440 hours).
+    const maxAllowedHours = isMultiDay ? 60 * 24 : 24;
+    if (durationHours > maxAllowedHours) {
+      errors.push(
+        isMultiDay
+          ? 'A multi-day care engagement duration cannot exceed 60 days'
+          : 'A single hourly booking engagement duration cannot exceed 24 hours'
+      );
     }
   }
 
@@ -157,6 +166,7 @@ export const validateCreateBooking = (req, res, next) => {
   }
 
   if (errors.length > 0) {
+    console.warn('[validateCreateBooking 400 Error]:', errors, req.body);
     return res.status(400).json({
       success: false,
       error: 'ValidationError',
@@ -183,6 +193,10 @@ export const validateCreateBooking = (req, res, next) => {
     endDateTime: parsedEnd,
     timezone: effectiveTimezone,
     preferredGender: preferredCaregiverGender,
+    bookingType: req.body?.bookingType || 'hourly',
+    days: Number(req.body?.days) || 1,
+    discountAmount: Number(req.body?.discountAmount) || 0,
+    isUrgent: Boolean(req.body?.isUrgent),
     location: {
       street: location.street ? String(location.street).trim() : '',
       addressLine: location.addressLine.trim(),
@@ -192,6 +206,13 @@ export const validateCreateBooking = (req, res, next) => {
       state: location.state ? String(location.state).trim() : 'Kerala',
       pincode: location.pincode ? String(location.pincode).trim() : '',
       careSetting: location.careSetting || 'Home Care',
+      coordinates:
+        location.coordinates?.latitude && location.coordinates?.longitude
+          ? {
+              latitude: Number(location.coordinates.latitude),
+              longitude: Number(location.coordinates.longitude),
+            }
+          : undefined,
     },
     patientDetails: {
       name: patientDetails.name.trim(),

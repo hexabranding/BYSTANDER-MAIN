@@ -364,7 +364,7 @@ export function InvoicesPage() {
       render: (b) => (
         <Button
           size="xs"
-          variant="outline"
+          variant="soft"
           onClick={(e) => {
             e.stopPropagation()
             setSelectedId(b.id)

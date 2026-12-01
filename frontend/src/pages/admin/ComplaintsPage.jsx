@@ -217,7 +217,7 @@ function ComplaintsList() {
       render: (c) => (
         <Button
           size="xs"
-          variant="outline"
+          variant="info"
           icon={Eye}
           onClick={(e) => {
             e.stopPropagation()
@@ -642,20 +642,24 @@ function ComplaintDetail({ id }) {
           <Card>
             <CardHeader title="Audit log" subtitle="Every recorded action on this complaint" icon={History} />
             <CardBody className="p-0">
+              <div className="h-1 w-full bg-gradient-to-r from-primary-600 via-primary-400 to-accent-400" aria-hidden="true" />
               <div className="thin-scrollbar overflow-x-auto">
                 <table className="w-full min-w-[520px] border-collapse text-left">
                   <thead>
-                    <tr className="border-b border-line bg-slate-50/80">
-                      <th className="px-5 py-3 text-xs font-bold uppercase tracking-wider text-faint">Action</th>
-                      <th className="px-5 py-3 text-xs font-bold uppercase tracking-wider text-faint">By</th>
-                      <th className="px-5 py-3 text-right text-xs font-bold uppercase tracking-wider text-faint">
+                    <tr className="border-b border-primary-100 bg-gradient-to-r from-primary-50/95 via-mint-50 to-accent-50/75">
+                      <th className="px-5 py-3 text-[11px] font-bold uppercase tracking-wider text-primary-900/75">Action</th>
+                      <th className="px-5 py-3 text-[11px] font-bold uppercase tracking-wider text-primary-900/75">By</th>
+                      <th className="px-5 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-primary-900/75">
                         Time
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-line">
+                  <tbody className="divide-y divide-slate-100">
                     {(complaint.audit || []).map((a, i) => (
-                      <tr key={`${a.at}-${i}`}>
+                      <tr
+                        key={`${a.at}-${i}`}
+                        className="odd:bg-white even:bg-slate-50/45 transition-colors hover:bg-mint-50/60"
+                      >
                         <td className="px-5 py-3 text-sm font-semibold text-ink">{a.action}</td>
                         <td className="px-5 py-3 text-sm text-muted">{a.by}</td>
                         <td className="px-5 py-3 text-right text-xs tabular-nums text-muted">

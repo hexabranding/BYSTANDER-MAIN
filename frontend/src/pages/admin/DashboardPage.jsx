@@ -846,94 +846,166 @@ export function DashboardPage() {
 
       <SectionLabel>Operations</SectionLabel>
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <Card>
-          <CardHeader
-            title="Recent bookings"
-            subtitle="Latest activity across the platform"
-            action={
-              <Button to="/admin/bookings" variant="link" size="sm" iconRight={ArrowRight}>
-                View all
-              </Button>
-            }
-          />
-          <CardBody className="divide-y divide-line p-0">
-            {recentBookings.length ? (
-              recentBookings.map((b) => (
-                <Link
-                  key={b.id}
-                  to="/admin/bookings"
-                  className="group flex items-center gap-3 px-5 py-3.5 transition hover:bg-mint-50/60"
-                >
-                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-mint-100 text-primary-700">
-                    <CalendarClock className="h-4.5 w-4.5" size={18} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-bold text-ink" title={b.id}>
-                      {b.shortId || formatShortId(b.id)} · {b.service}
-                    </p>
-                    <p className="mt-0.5 truncate text-xs text-muted">
-                      {b.customerName} · {formatDate(b.date)} · {b.startTime}
-                    </p>
-                  </div>
-                  <div className="hidden shrink-0 text-right sm:block">
-                    <StatusBadge status={b.status} size="sm" />
-                    <p className="mt-1 text-[11px] text-faint">{relativeTime(b.createdAt)}</p>
-                  </div>
-                  <ArrowRight className="h-4 w-4 shrink-0 text-faint transition duration-300 group-hover:translate-x-0.5 group-hover:text-primary-600" />
-                </Link>
-              ))
-            ) : (
-              <EmptyState icon={ClipboardList} title="No bookings yet" description="New bookings will appear here." className="py-10" />
-            )}
-          </CardBody>
-        </Card>
-
-        <Card>
-          <CardHeader
-            title="Recent registrations"
-            subtitle="Newest customers and caretakers"
-            icon={UserPlus}
-            action={
-              <Button to="/admin/customers" variant="link" size="sm" iconRight={ArrowRight}>
-                Directory
-              </Button>
-            }
-          />
-          <CardBody className="divide-y divide-line p-0">
-            {recentRegistrations.length ? (
-              recentRegistrations.map((r) => (
-                <div key={`${r.kind}-${r.id}`} className="flex items-center gap-3 px-5 py-3.5">
-                  <Avatar src={r.avatar} name={r.name} size="sm" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-bold text-ink">{r.name}</p>
-                    <p className="mt-0.5 truncate text-xs text-muted">{r.meta}</p>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <span
-                      className={
-                        r.kind === 'Customer'
-                          ? 'inline-flex items-center rounded-full bg-accent-50 px-2 py-0.5 text-[11px] font-bold text-accent-600'
-                          : 'inline-flex items-center rounded-full bg-mint-100 px-2 py-0.5 text-[11px] font-bold text-primary-700'
-                      }
-                    >
-                      {r.kind}
+      <div className="grid items-start gap-6 lg:grid-cols-3">
+        {/* Column 1: Recent bookings + Emergency ambulances */}
+        <div className="space-y-6">
+          <Card>
+            <CardHeader
+              title="Recent bookings"
+              subtitle="Latest activity across the platform"
+              action={
+                <Button to="/admin/bookings" variant="link" size="sm" iconRight={ArrowRight}>
+                  View all
+                </Button>
+              }
+            />
+            <CardBody className="divide-y divide-line p-0">
+              {recentBookings.length ? (
+                recentBookings.map((b) => (
+                  <Link
+                    key={b.id}
+                    to="/admin/bookings"
+                    className="group flex items-center gap-3 px-5 py-3.5 transition hover:bg-mint-50/60"
+                  >
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-mint-100 text-primary-700">
+                      <CalendarClock className="h-4.5 w-4.5" size={18} />
                     </span>
-                    <p className="mt-1 text-[11px] text-faint">{formatDate(r.joinedOn)}</p>
-                  </div>
-                </div>
-              ))
-            ) : (
-              <EmptyState
-                icon={UserPlus}
-                title="No registrations yet"
-                description="Registered customers and caretakers will appear here."
-                className="py-8"
-              />
-            )}
-          </CardBody>
-        </Card>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-ink" title={b.id}>
+                        {b.shortId || formatShortId(b.id)} · {b.service}
+                      </p>
+                      <p className="mt-0.5 truncate text-xs text-muted">
+                        {b.customerName} · {formatDate(b.date)} · {b.startTime}
+                      </p>
+                    </div>
+                    <div className="hidden shrink-0 text-right sm:block">
+                      <StatusBadge status={b.status} size="sm" />
+                      <p className="mt-1 text-[11px] text-faint">{relativeTime(b.createdAt)}</p>
+                    </div>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-faint transition duration-300 group-hover:translate-x-0.5 group-hover:text-primary-600" />
+                  </Link>
+                ))
+              ) : (
+                <EmptyState icon={ClipboardList} title="No bookings yet" description="New bookings will appear here." className="py-10" />
+              )}
+            </CardBody>
+          </Card>
 
+          <Card className="overflow-hidden">
+            <CardHeader
+              title="Emergency ambulances"
+              subtitle="Quick emergency response fleet"
+              action={
+                <Button to="/admin/ambulances" variant="link" size="sm" iconRight={ArrowRight}>
+                  View fleet
+                </Button>
+              }
+            />
+            <CardBody className="space-y-3 p-4">
+              <div className="flex items-center gap-3 rounded-xl border border-line bg-slate-50 p-3.5">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-red-100 text-red-600">
+                  <Siren className="h-5 w-5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-ink">On-Call Ambulance Network</p>
+                  <p className="text-xs text-muted">Direct 1-tap dispatch for families & bedside caretakers</p>
+                </div>
+                <Button to="/admin/ambulances" variant="secondary" size="xs">
+                  Manage
+                </Button>
+              </div>
+            </CardBody>
+          </Card>
+        </div>
+
+        {/* Column 2: Recent registrations + Caretaker payouts */}
+        <div className="space-y-6">
+          <Card>
+            <CardHeader
+              title="Recent registrations"
+              subtitle="Newest customers and caretakers"
+              icon={UserPlus}
+              action={
+                <Button to="/admin/customers" variant="link" size="sm" iconRight={ArrowRight}>
+                  Directory
+                </Button>
+              }
+            />
+            <CardBody className="divide-y divide-line p-0">
+              {recentRegistrations.length ? (
+                recentRegistrations.map((r) => (
+                  <div key={`${r.kind}-${r.id}`} className="flex items-center gap-3 px-5 py-3.5">
+                    <Avatar src={r.avatar} name={r.name} size="sm" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-ink">{r.name}</p>
+                      <p className="mt-0.5 truncate text-xs text-muted">{r.meta}</p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <span
+                        className={
+                          r.kind === 'Customer'
+                            ? 'inline-flex items-center rounded-full bg-accent-50 px-2 py-0.5 text-[11px] font-bold text-accent-600'
+                            : 'inline-flex items-center rounded-full bg-mint-100 px-2 py-0.5 text-[11px] font-bold text-primary-700'
+                        }
+                      >
+                        {r.kind}
+                      </span>
+                      <p className="mt-1 text-[11px] text-faint">{formatDate(r.joinedOn)}</p>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <EmptyState
+                  icon={UserPlus}
+                  title="No registrations yet"
+                  description="Registered customers and caretakers will appear here."
+                  className="py-8"
+                />
+              )}
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader
+              title="Caretaker payouts"
+              subtitle="Current settlement cycle"
+              icon={HandCoins}
+              action={
+                <Button to="/admin/payouts" variant="link" size="sm" iconRight={ArrowRight}>
+                  Payouts
+                </Button>
+              }
+            />
+            <CardBody className="space-y-3">
+              <div className="rounded-xl border border-primary-100 bg-gradient-to-br from-mint-50 to-white px-4 py-3">
+                <p className="text-xs font-semibold uppercase tracking-wider text-faint">Total payouts due</p>
+                <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-ink">
+                  {formatCurrency(payoutSummary.due)}
+                </p>
+                <p className="mt-0.5 text-xs text-muted">Pending and processing across all caretakers</p>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-xl border border-line px-3.5 py-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-faint">Settled this month</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-success-700">
+                    {formatCurrency(payoutSummary.settled)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-line px-3.5 py-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-faint">In processing</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums text-accent-600">
+                    {formatCurrency(payoutSummary.processing)}
+                  </p>
+                </div>
+              </div>
+              <Button to="/admin/payouts" variant="secondary" icon={HandCoins} className="w-full">
+                Manage payouts
+              </Button>
+            </CardBody>
+          </Card>
+        </div>
+
+        {/* Column 3: Payment pending customers + Pending verifications */}
         <div className="space-y-6">
           <Card className="border-warning-200">
             <CardHeader
@@ -1016,71 +1088,6 @@ export function DashboardPage() {
                   className="py-8"
                 />
               )}
-            </CardBody>
-          </Card>
-
-          <Card className="overflow-hidden">
-            <CardHeader
-              title="Emergency ambulances"
-              subtitle="Quick emergency response fleet"
-              action={
-                <Button to="/admin/ambulances" variant="link" size="sm" iconRight={ArrowRight}>
-                  View fleet
-                </Button>
-              }
-            />
-            <CardBody className="space-y-3 p-4">
-              <div className="flex items-center gap-3 rounded-xl border border-line bg-slate-50 p-3.5">
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-red-100 text-red-600">
-                  <Siren className="h-5 w-5" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-bold text-ink">On-Call Ambulance Network</p>
-                  <p className="text-xs text-muted">Direct 1-tap dispatch for families & bedside caretakers</p>
-                </div>
-                <Button to="/admin/ambulances" variant="secondary" size="xs">
-                  Manage
-                </Button>
-              </div>
-            </CardBody>
-          </Card>
-
-          <Card>
-            <CardHeader
-              title="Caretaker payouts"
-              subtitle="Current settlement cycle"
-              icon={HandCoins}
-              action={
-                <Button to="/admin/payouts" variant="link" size="sm" iconRight={ArrowRight}>
-                  Payouts
-                </Button>
-              }
-            />
-            <CardBody className="space-y-3">
-              <div className="rounded-xl border border-primary-100 bg-gradient-to-br from-mint-50 to-white px-4 py-3">
-                <p className="text-xs font-semibold uppercase tracking-wider text-faint">Total payouts due</p>
-                <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-ink">
-                  {formatCurrency(payoutSummary.due)}
-                </p>
-                <p className="mt-0.5 text-xs text-muted">Pending and processing across all caretakers</p>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-xl border border-line px-3.5 py-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-faint">Settled this month</p>
-                  <p className="mt-1 text-sm font-bold tabular-nums text-success-700">
-                    {formatCurrency(payoutSummary.settled)}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-line px-3.5 py-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-faint">In processing</p>
-                  <p className="mt-1 text-sm font-bold tabular-nums text-accent-600">
-                    {formatCurrency(payoutSummary.processing)}
-                  </p>
-                </div>
-              </div>
-              <Button to="/admin/payouts" variant="secondary" icon={HandCoins} className="w-full">
-                Manage payouts
-              </Button>
             </CardBody>
           </Card>
         </div>

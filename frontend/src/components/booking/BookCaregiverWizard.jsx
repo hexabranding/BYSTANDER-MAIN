@@ -133,6 +133,81 @@ const isPastDateTime = (dateStr, timeStr) => {
   return false
 }
 
+const CITY_TO_DISTRICT = {
+  kochi: 'Ernakulam',
+  aluva: 'Ernakulam',
+  thiruvananthapuram: 'Thiruvananthapuram',
+  nedumangad: 'Thiruvananthapuram',
+  attingal: 'Thiruvananthapuram',
+  kozhikode: 'Kozhikode',
+  koyilandy: 'Kozhikode',
+  vatakara: 'Kozhikode',
+  thrissur: 'Thrissur',
+  kollam: 'Kollam',
+  alappuzha: 'Alappuzha',
+  cherthala: 'Alappuzha',
+  kayamkulam: 'Alappuzha',
+  kottayam: 'Kottayam',
+  palakkad: 'Palakkad',
+  kannur: 'Kannur',
+  thalassery: 'Kannur',
+  malappuram: 'Malappuram',
+  tirur: 'Malappuram',
+  manjeri: 'Malappuram',
+  ponnani: 'Malappuram',
+  wayanad: 'Wayanad',
+  idukki: 'Idukki',
+  pathanamthitta: 'Pathanamthitta',
+  kasaragod: 'Kasaragod',
+}
+
+const deriveKeralaDistrictFromCity = (cityStr = '') => {
+  const lower = String(cityStr).toLowerCase()
+  for (const [key, district] of Object.entries(CITY_TO_DISTRICT)) {
+    if (lower.includes(key)) return district
+  }
+  return ''
+}
+
+const parseDurationQueryParam = (raw = '') => {
+  const val = String(raw || '').trim().toLowerCase()
+  if (!val) return null
+  if (val.includes('week')) {
+    const weeks = Number.parseInt(val, 10) || 1
+    return { bookingType: 'daily', days: Math.min(60, weeks * 7) }
+  }
+  if (val.includes('day')) {
+    const numDays = Number.parseInt(val, 10) || 2
+    return { bookingType: 'daily', days: Math.max(1, Math.min(60, numDays)) }
+  }
+  const hourMatch = val.match(/(\d+)\s*h/) || val.match(/^(\d+)$/)
+  if (hourMatch) {
+    const hrs = Math.max(2, Math.min(24, Number(hourMatch[1]) || 4))
+    return { bookingType: 'hourly', hours: hrs }
+  }
+  return null
+}
+
+const findMatchingService = (servicesList = [], queryVal = '') => {
+  const target = String(queryVal || '').trim().toLowerCase()
+  if (!target || !Array.isArray(servicesList) || !servicesList.length) return null
+  return (
+    servicesList.find(
+      (s) =>
+        String(s._id || '').toLowerCase() === target ||
+        String(s.id || '').toLowerCase() === target ||
+        String(s.slug || '').toLowerCase() === target ||
+        String(s.name || '').toLowerCase() === target,
+    ) ||
+    servicesList.find(
+      (s) =>
+        String(s.name || '').toLowerCase().includes(target) ||
+        target.includes(String(s.name || '').toLowerCase()),
+    ) ||
+    null
+  )
+}
+
 const getNextUpcomingTime = () => {
   const now = new Date(Date.now() + 30 * 60 * 1000)
   const mins = now.getMinutes()
@@ -266,34 +341,63 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
     }
   }, [preselectedId, selectedCaregiverId])
 
-  const [form, setForm] = useState(() => ({
-    service: null,
-    patientName: patientInfo?.name || '',
-    patientAge: patientInfo?.age ? String(patientInfo.age) : '',
-    relation: patientInfo?.relation || 'Mother',
-    requirements: patientInfo?.condition || '',
-    careType: 'Home Care',
-    address:
-      typeof user?.address === 'string' &&
-        user?.address !== user?.city &&
-        !user?.address.includes('Mumbai, MH')
-        ? user.address
-        : (user?.street || user?.address?.street || ''),
-    city: user?.city && user?.city !== 'Mumbai, MH' && user?.city !== 'Mumbai' ? user.city : 'Kochi, KL',
-    area: user?.area && user?.area !== 'Powai' ? user.area : '',
-    district: user?.district || '',
-    state: user?.state || 'Kerala',
-    pincode: user?.pincode || '',
-    date: '',
-    startTime: '08:00',
-    hours: 2,
-    bookingType: 'hourly',
-    days: 1,
-    instructions: '',
-    extras: [],
-    preferredCaregiverGender: 'Any',
-    contactPhone: user?.phone || '',
-  }))
+  const [form, setForm] = useState(() => {
+    const paramCity = (searchParams.get('city') || '').trim()
+    const paramDate = (searchParams.get('date') || '').trim()
+    const paramDuration = parseDurationQueryParam(searchParams.get('duration'))
+    const paramService = findMatchingService(SERVICES, searchParams.get('service'))
+
+    const initialCity =
+      paramCity ||
+      (user?.city && user?.city !== 'Mumbai, MH' && user?.city !== 'Mumbai' ? user.city : 'Kochi, KL')
+    const derivedDistrict = paramCity ? deriveKeralaDistrictFromCity(paramCity) : ''
+    const validDate = paramDate && !isPastCalendarDate(paramDate) ? paramDate : ''
+    let initialStartTime = '08:00'
+    if (validDate === todayISO() && isPastDateTime(validDate, initialStartTime)) {
+      initialStartTime = getNextUpcomingTime().startTime
+    }
+
+    return {
+      service: paramService || null,
+      patientName: patientInfo?.name || '',
+      patientAge: patientInfo?.age ? String(patientInfo.age) : '',
+      relation: patientInfo?.relation || 'Mother',
+      requirements: patientInfo?.condition || '',
+      careType: 'Home Care',
+      address:
+        typeof user?.address === 'string' &&
+          user?.address !== user?.city &&
+          !user?.address.includes('Mumbai, MH')
+          ? user.address
+          : (user?.street || user?.address?.street || ''),
+      city: initialCity,
+      area: user?.area && user?.area !== 'Powai' ? user.area : '',
+      district: user?.district || derivedDistrict,
+      state: user?.state || 'Kerala',
+      pincode: user?.pincode || '',
+      date: validDate,
+      startTime: initialStartTime,
+      hours: paramDuration?.hours ?? 2,
+      bookingType: paramDuration?.bookingType ?? 'hourly',
+      days: paramDuration?.days ?? 1,
+      instructions: '',
+      extras: [],
+      preferredCaregiverGender: 'Any',
+      contactPhone: user?.phone || '',
+    }
+  })
+
+  const appliedServiceParamRef = useRef(null)
+  useEffect(() => {
+    const serviceParam = (searchParams.get('service') || '').trim()
+    if (!serviceParam || !availableServices.length) return
+    if (appliedServiceParamRef.current === serviceParam && form.service?._id) return
+    const matched = findMatchingService(availableServices, serviceParam)
+    if (matched) {
+      appliedServiceParamRef.current = serviceParam
+      setForm((f) => ({ ...f, service: matched }))
+    }
+  }, [searchParams, availableServices, form.service?._id])
 
   const userPhoneLoadedRef = useRef(Boolean(user?.phone))
   useEffect(() => {

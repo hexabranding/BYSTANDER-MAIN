@@ -103,7 +103,11 @@ function CountUpText({ text, className }) {
   )
 }
 
-const TODAY = new Date().toISOString().slice(0, 10)
+const getTodayLocalISO = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+const TODAY = getTodayLocalISO()
 
 export function HomePage() {
   useDocumentTitle('Home')
@@ -152,6 +156,8 @@ export function HomePage() {
     const params = new URLSearchParams()
     if (city) params.set('city', city)
     if (service) params.set('service', service)
+    if (date && date >= TODAY) params.set('date', date)
+    if (duration) params.set('duration', duration)
     navigate(`/book-caregiver?${params.toString()}`)
   }
 
@@ -339,7 +345,10 @@ export function HomePage() {
                 id="home-date"
                 type="date"
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setDate(val && val < TODAY ? TODAY : val)
+                }}
                 min={TODAY}
               />
             </FormField>

@@ -192,7 +192,14 @@ export function NotificationCenter() {
                   >
                     <span className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', toneMap[n.tone] || toneMap.info)} />
                     <span className="min-w-0 flex-1 pr-6">
-                      <span className="block text-sm font-semibold text-ink">{n.title}</span>
+                      <span className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+                        <span className="truncate">{n.title}</span>
+                        {n.isUrgent ? (
+                          <span className="shrink-0 rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-orange-700">
+                            Urgent
+                          </span>
+                        ) : null}
+                      </span>
                       <span className="mt-0.5 block text-xs leading-relaxed text-muted">{n.body || n.message}</span>
                       <span className="mt-1 block text-[11px] text-faint">{relativeTime(n.time || n.createdAt)}</span>
                     </span>

@@ -788,9 +788,14 @@ export const adaptNotification = (raw) => {
   const id = String(raw._id || raw.id || '')
   const type = String(raw.type || 'info')
 
+  const isUrgent = Boolean(
+    raw.metadata?.isUrgent ||
+      String(raw.title || '').toLowerCase().includes('urgent'),
+  )
+
   let tone = 'info'
   if (type === 'sos_raised') tone = 'danger'
-  else if (type === 'sos_assigned') tone = 'warning'
+  else if (type === 'sos_assigned' || (type === 'booking_created' && isUrgent)) tone = 'warning'
   else if (type === 'sos_resolved' || type === 'booking_confirmed' || type === 'shift_completed') tone = 'success'
   else if (type === 'shift_started' || type === 'booking_cancelled' || type === 'booking_rejected') tone = 'warning'
 
@@ -805,6 +810,7 @@ export const adaptNotification = (raw) => {
     read: Boolean(raw.read),
     tone,
     type,
+    isUrgent,
     metadata: raw.metadata && typeof raw.metadata === 'object' ? raw.metadata : {},
     idempotencyKey: raw.idempotencyKey || null,
   }

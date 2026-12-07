@@ -1,51 +1,83 @@
 /**
  * Audio Alert Utility for Caretaker Broadcast Notifications
  *
- * Plays /notification-sound.mp3 whenever a new broadcast booking is dispatched.
+ * Plays /notification-sound.mp3 for standard bookings and
+ * /urgent-notification-sound.m4a for urgent dispatch bookings.
  * Includes debouncing, Web Audio fallback, and browser autoplay unlocking.
  */
 
-let broadcastAudio = null
+const SOUND_CONFIG = {
+  normal: {
+    src: '/notification-sound.mp3',
+    label: 'incoming job notification chime',
+  },
+  urgent: {
+    src: '/urgent-notification-sound.m4a',
+    label: 'urgent booking dispatch alert',
+  },
+}
+
+const audioCache = {}
 let lastPlayTimestamp = 0
 let audioUnlocked = false
 
 /**
- * Lazily initialize and configure the audio element.
+ * Determine whether a booking payload represents an urgent dispatch request.
+ * @param {Object} booking
+ * @returns {boolean}
  */
-function getAudioElement() {
-  if (typeof window === 'undefined') return null
-  if (!broadcastAudio) {
-    try {
-      broadcastAudio = new Audio('/notification-sound.mp3')
-      broadcastAudio.preload = 'auto'
-      broadcastAudio.volume = 1.0
-    } catch (err) {
-      console.warn('[Audio] Failed to initialize Audio element:', err)
-      broadcastAudio = null
-    }
-  }
-  return broadcastAudio
+export function isUrgentBookingPayload(booking) {
+  if (!booking || typeof booking !== 'object') return false
+  return Boolean(
+    booking.isUrgent ||
+      booking.metadata?.isUrgent ||
+      String(booking.patientDetails?.specialInstructions || '')
+        .toUpperCase()
+        .includes('URGENT'),
+  )
 }
 
 /**
- * Web Audio API synthesizer fallback (runs if MP3 is blocked or fails to decode).
+ * Lazily initialize and configure the audio element for a given alert type.
+ * @param {'normal'|'urgent'} type
  */
-function playSynthesizedChime() {
+function getAudioElement(type = 'normal') {
+  if (typeof window === 'undefined') return null
+  const cfg = SOUND_CONFIG[type] || SOUND_CONFIG.normal
+  if (!audioCache[type]) {
+    try {
+      const el = new Audio(cfg.src)
+      el.preload = 'auto'
+      el.volume = 1.0
+      audioCache[type] = el
+    } catch (err) {
+      console.warn(`[Audio] Failed to initialize ${type} Audio element:`, err)
+      audioCache[type] = null
+    }
+  }
+  return audioCache[type]
+}
+
+/**
+ * Web Audio API synthesizer fallback (runs if audio file is blocked or fails to decode).
+ * @param {boolean} [urgent=false]
+ */
+function playSynthesizedChime(urgent = false) {
   if (typeof window === 'undefined') return
   try {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext
     if (!AudioContextClass) return
     const ctx = new AudioContextClass()
 
-    const playTone = (freq, startTime, duration) => {
+    const playTone = (freq, startTime, duration, peakGain = 0.25) => {
       const osc = ctx.createOscillator()
       const gain = ctx.createGain()
 
-      osc.type = 'sine'
+      osc.type = urgent ? 'triangle' : 'sine'
       osc.frequency.setValueAtTime(freq, startTime)
 
       gain.gain.setValueAtTime(0, startTime)
-      gain.gain.linearRampToValueAtTime(0.25, startTime + 0.04)
+      gain.gain.linearRampToValueAtTime(peakGain, startTime + 0.02)
       gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration)
 
       osc.connect(gain)
@@ -56,13 +88,28 @@ function playSynthesizedChime() {
     }
 
     const now = ctx.currentTime
-    // Pleasant two-tone chime (587.33 Hz [D5] -> 880.00 Hz [A5])
-    playTone(587.33, now, 0.25)
-    playTone(880.0, now + 0.18, 0.45)
+    if (urgent) {
+      // Rising urgent two-phrase dispatch triad (F#5 -> A5 -> C#6)
+      const notes = [
+        [739.99, 0.0, 0.25, 0.28],
+        [880.0, 0.13, 0.25, 0.3],
+        [1108.73, 0.26, 0.45, 0.35],
+        [739.99, 0.72, 0.25, 0.28],
+        [880.0, 0.85, 0.25, 0.3],
+        [1108.73, 0.98, 0.65, 0.38],
+      ]
+      for (const [freq, offset, dur, peak] of notes) {
+        playTone(freq, now + offset, dur, peak)
+      }
+    } else {
+      // Pleasant two-tone chime (587.33 Hz [D5] -> 880.00 Hz [A5])
+      playTone(587.33, now, 0.25)
+      playTone(880.0, now + 0.18, 0.45)
+    }
 
     setTimeout(() => {
       ctx.close().catch(() => {})
-    }, 1200)
+    }, urgent ? 2000 : 1200)
   } catch (err) {
     console.warn('[Audio] Synthesizer fallback error:', err)
   }
@@ -78,18 +125,20 @@ export function initAudioUnlock() {
     if (audioUnlocked) return
     audioUnlocked = true
 
-    const audio = getAudioElement()
-    if (audio) {
-      // Play and immediately pause to establish user activation in browser
-      audio
-        .play()
-        .then(() => {
-          audio.pause()
-          audio.currentTime = 0
-        })
-        .catch(() => {
-          // Normal if browser still requires further gesture
-        })
+    for (const type of Object.keys(SOUND_CONFIG)) {
+      const audio = getAudioElement(type)
+      if (audio) {
+        // Play and immediately pause to establish user activation in browser
+        audio
+          .play()
+          .then(() => {
+            audio.pause()
+            audio.currentTime = 0
+          })
+          .catch(() => {
+            // Normal if browser still requires further gesture
+          })
+      }
     }
 
     try {
@@ -124,20 +173,24 @@ if (typeof window !== 'undefined') {
  *
  * @param {Object} [options]
  * @param {boolean} [options.force=false] - Ignore debounce check (used for user testing)
+ * @param {boolean} [options.urgent=false] - Play the urgent dispatch alert sound
  * @returns {Promise<boolean>} True if sound played successfully
  */
-export async function playBroadcastSound({ force = false } = {}) {
+export async function playBroadcastSound({ force = false, urgent = false } = {}) {
   const now = Date.now()
   if (!force && now - lastPlayTimestamp < 1500) {
     return false // Debounced
   }
   lastPlayTimestamp = now
 
+  const type = urgent ? 'urgent' : 'normal'
+  const cfg = SOUND_CONFIG[type]
+
   if (typeof window !== 'undefined') {
-    console.log('[Audio] 🔔 Playing automatic incoming job notification chime (/notification-sound.mp3)')
+    console.log(`[Audio] 🔔 Playing ${cfg.label} (${cfg.src})`)
   }
 
-  const audio = getAudioElement()
+  const audio = getAudioElement(type)
 
   if (audio) {
     try {
@@ -146,20 +199,31 @@ export async function playBroadcastSound({ force = false } = {}) {
       await audio.play()
       return true
     } catch (err) {
-      console.warn('[Audio] audio.play() failed, using synthesizer chime fallback:', err.message)
-      playSynthesizedChime()
+      console.warn(`[Audio] ${type} audio.play() failed, using synthesizer fallback:`, err.message)
+      playSynthesizedChime(urgent)
       return true
     }
   } else {
-    playSynthesizedChime()
+    playSynthesizedChime(urgent)
     return true
   }
 }
 
 /**
- * Explicit test trigger allowing caretakers to verify their sound / speakers.
+ * Play the urgent broadcast notification sound directly.
+ * @param {Object} [options]
+ * @param {boolean} [options.force=false]
  */
-export async function testBroadcastSound() {
-  return await playBroadcastSound({ force: true })
+export async function playUrgentBroadcastSound({ force = false } = {}) {
+  return await playBroadcastSound({ force, urgent: true })
+}
+
+/**
+ * Explicit test trigger allowing caretakers to verify their sound / speakers.
+ * @param {Object} [options]
+ * @param {boolean} [options.urgent=false]
+ */
+export async function testBroadcastSound({ urgent = false } = {}) {
+  return await playBroadcastSound({ force: true, urgent })
 }
 

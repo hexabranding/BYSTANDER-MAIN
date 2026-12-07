@@ -10,7 +10,7 @@ import {
   onBookingBroadcast,
   onBookingClaimed,
 } from '@/services'
-import { playBroadcastSound } from '@/utils/sound'
+import { playBroadcastSound, isUrgentBookingPayload } from '@/utils/sound'
 import { useLocalStorage } from '@/hooks/useLocalStorage'
 import { SosButton } from '@/components/common/SosButton'
 import { ErrorBoundary } from '@/components/common/ErrorBoundary'
@@ -87,12 +87,14 @@ function useBadgeValues() {
         return // Ignore broadcasts outside 30 km radius
       }
       fetchOpenJobs()
-      playBroadcastSound()
+      const urgent = isUrgentBookingPayload(newBooking)
+      playBroadcastSound({ urgent })
       if (typeof window !== 'undefined' && !window.location.pathname.includes('/caregiver/jobs')) {
-        toast.info('New Caretaker Job Available!', {
-          description: `${newBooking?.serviceName || 'Patient Care'} nearby. Tap to view open shifts.`,
+        const showToast = urgent ? toast.warning : toast.info
+        showToast(urgent ? 'Urgent Caretaker Request!' : 'New Caretaker Job Available!', {
+          description: `${newBooking?.serviceName || 'Patient Care'} nearby.${urgent ? ' Immediate response needed.' : ' Tap to view open shifts.'}`,
           action: {
-            label: 'View Jobs',
+            label: urgent ? 'Respond Now' : 'View Jobs',
             onClick: () => {
               window.location.href = '/caregiver/jobs'
             },

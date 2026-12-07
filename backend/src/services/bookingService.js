@@ -511,18 +511,20 @@ export const createBooking = async (customerId, bookingData) => {
       }
 
       const distanceText = geoCheck.distanceKm !== null ? ` (${geoCheck.distanceKm} km away)` : '';
+      const urgentBooking = Boolean(createdBooking.isUrgent);
 
       safeDispatchNotification({
         recipient: cg.user,
         type: 'booking_created',
-        title: 'New Booking Broadcast',
-        message: `New booking request for ${service.name} in ${location?.city || 'your area'}${distanceText}${bookingData.preferredGender && bookingData.preferredGender !== 'Any' ? ` (${bookingData.preferredGender} requested)` : ''}.`,
+        title: urgentBooking ? 'Urgent Booking Broadcast' : 'New Booking Broadcast',
+        message: `${urgentBooking ? 'Urgent care request' : 'New booking request'} for ${service.name} in ${location?.city || 'your area'}${distanceText}${bookingData.preferredGender && bookingData.preferredGender !== 'Any' ? ` (${bookingData.preferredGender} requested)` : ''}.`,
         metadata: {
           bookingId: createdBooking._id,
           serviceName: service.name,
           city: location?.city || '',
           distanceKm: geoCheck.distanceKm,
           preferredGender: bookingData.preferredGender || 'Any',
+          isUrgent: urgentBooking,
         },
       });
     }
@@ -1388,16 +1390,18 @@ export const requestDirectCaregiver = async (user, bookingId, caregiverId) => {
 
     const customerUser = await User.findById(booking.customer).select('fullName').lean();
     const customerName = customerUser?.fullName || 'A customer';
+    const urgentDirect = Boolean(booking.isUrgent);
 
     safeDispatchNotification({
       recipient: caregiver.user._id,
       type: 'booking_created',
-      title: 'New Direct Care Request',
-      message: `${customerName} selected you for ${booking.serviceName} (#${String(booking._id).slice(-6)}). Review and accept to confirm.`,
+      title: urgentDirect ? 'Urgent Direct Care Request' : 'New Direct Care Request',
+      message: `${customerName} selected you${urgentDirect ? ' (urgent)' : ''} for ${booking.serviceName} (#${String(booking._id).slice(-6)}). Review and accept to confirm.`,
       metadata: {
         bookingId: booking._id,
         caregiverId: caregiver._id,
         directRequest: true,
+        isUrgent: urgentDirect,
       },
     });
 
@@ -1407,7 +1411,10 @@ export const requestDirectCaregiver = async (user, bookingId, caregiverId) => {
         const payload = {
           bookingId: booking._id.toString(),
           caregiverId: caregiver._id.toString(),
+          serviceName: booking.serviceName,
+          location: booking.location,
           directRequest: true,
+          isUrgent: urgentDirect,
         };
         io.to(`user:${caregiver.user._id}`).emit('booking:broadcast', payload);
         io.to(`booking:${booking._id}`).emit('booking:direct_requested', payload);
@@ -1787,17 +1794,19 @@ export const rebroadcastBooking = async (user, bookingId) => {
       }
 
       const distanceText = geoCheck.distanceKm !== null ? ` (${geoCheck.distanceKm} km away)` : '';
+      const urgentRebroadcast = Boolean(booking.isUrgent);
 
       safeDispatchNotification({
         recipient: cg.user,
         type: 'booking_created',
-        title: 'Booking Request Re-Broadcasted',
-        message: `Booking request for ${booking.serviceName} in ${booking.location?.city || 'your area'}${distanceText} is actively seeking a caretaker.`,
+        title: urgentRebroadcast ? 'Urgent Booking Re-Broadcasted' : 'Booking Request Re-Broadcasted',
+        message: `${urgentRebroadcast ? 'Urgent booking request' : 'Booking request'} for ${booking.serviceName} in ${booking.location?.city || 'your area'}${distanceText} is actively seeking a caretaker.`,
         metadata: {
           bookingId: booking._id,
           serviceName: booking.serviceName,
           city: booking.location?.city,
           distanceKm: geoCheck.distanceKm,
+          isUrgent: urgentRebroadcast,
         },
         idempotencyKey: `rebroadcast:${booking._id}:${now.getTime().toString().slice(0, 8)}:${cg.user}`,
       });

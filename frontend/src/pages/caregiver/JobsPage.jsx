@@ -8,7 +8,7 @@ import { useDocumentTitle } from '@/hooks/useUi'
 import { PLATFORM_COMMISSION } from '@/utils/constants'
 import { formatCurrency, formatDate, relativeTime } from '@/utils/format'
 import { formatDuration } from '@/utils/duration'
-import { playBroadcastSound } from '@/utils/sound'
+import { playBroadcastSound, isUrgentBookingPayload } from '@/utils/sound'
 import { Button } from '@/components/common/Button'
 import { Card, CardBody, CardFooter } from '@/components/common/Card'
 import { PageHeader } from '@/components/common/PageHeader'
@@ -146,8 +146,9 @@ export function JobsPage() {
         }
       }
 
-      // Automatically play notification alert chime
-      playBroadcastSound()
+      // Automatically play notification alert chime (distinct alert for urgent bookings)
+      const urgent = isUrgentBookingPayload(newBooking)
+      playBroadcastSound({ urgent })
 
       setRealBookings((prev) => {
         const id = newBooking._id || newBooking.id
@@ -157,8 +158,9 @@ export function JobsPage() {
       })
       window.dispatchEvent(new CustomEvent('bystander:bookings_updated'))
 
-      toast.info('New Caretaker Job Available!', {
-        description: `${newBooking.serviceName || 'Patient Care'} in ${newBooking.location?.city || 'your area'}.`,
+      const showToast = urgent ? toast.warning : toast.info
+      showToast(urgent ? 'Urgent Caretaker Request!' : 'New Caretaker Job Available!', {
+        description: `${newBooking.serviceName || 'Patient Care'} in ${newBooking.location?.city || 'your area'}.${urgent ? ' Urgent dispatch — respond quickly.' : ''}`,
       })
     })
 

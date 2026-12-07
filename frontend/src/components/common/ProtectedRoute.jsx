@@ -29,7 +29,7 @@ export function ProtectedRoute({ roles, children, fallback }) {
         </span>
         <h1 className="mt-4 font-display text-xl font-extrabold text-ink">Access restricted</h1>
         <p className="mt-2 text-sm leading-relaxed text-muted">
-          Your account does not have permission to view this area. Sign in with a matching demo account to continue.
+          Your account does not have permission to view this area. Please sign in with an authorized account to continue.
         </p>
         <Link to="/" className="mt-6 text-sm font-semibold text-primary-700 hover:underline">
           Back to home

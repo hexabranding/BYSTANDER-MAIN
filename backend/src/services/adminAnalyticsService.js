@@ -5,6 +5,8 @@ import { Booking } from '../models/Booking.js';
 import { SosIncident } from '../models/SosIncident.js';
 import { Complaint } from '../models/Complaint.js';
 import { Payout } from '../models/Payout.js';
+import { Ambulance } from '../models/Ambulance.js';
+import { getCanonicalFinancialSummary } from './adminFinanceService.js';
 
 /**
  * Helper to format date into month label (e.g. 'Oct 2026')
@@ -48,7 +50,7 @@ export const getAdminMetrics = async () => {
     Booking.countDocuments({ status: 'cancelled' }),
     SosIncident.countDocuments({ status: { $in: ['Open', 'Under Investigation'] } }),
     Booking.aggregate([
-      { $match: { status: { $ne: 'cancelled' } } },
+      { $match: { status: { $nin: ['cancelled', 'rejected', 'expired'] } } },
       {
         $group: {
           _id: null,
@@ -66,7 +68,7 @@ export const getAdminMetrics = async () => {
           cancelled: { $sum: { $cond: [{ $eq: ['$status', 'cancelled'] }, 1, 0] } },
           gross: {
             $sum: {
-              $cond: [{ $ne: ['$status', 'cancelled'] }, '$totalAmount', 0],
+              $cond: [{ $not: [{ $in: ['$status', ['cancelled', 'rejected', 'expired']] }] }, '$totalAmount', 0],
             },
           },
         },
@@ -110,10 +112,20 @@ export const getAdminMetrics = async () => {
       : Promise.resolve([]),
   ]);
 
+  const isLiveDb = mongoose.connection?.readyState === 1;
+  let canonicalSummary = null;
+  let ambulancesCount = 0;
+  if (isLiveDb) {
+    [canonicalSummary, ambulancesCount] = await Promise.all([
+      getCanonicalFinancialSummary().catch(() => null),
+      Ambulance.countDocuments({ verificationStatus: 'verified' }).catch(() => 0),
+    ]);
+  }
+
   const financials = financialAgg[0] || { gross: 0, count: 0 };
-  const gross = financials.gross;
+  const gross = canonicalSummary ? canonicalSummary.gross : financials.gross;
   const liveCount = financials.count;
-  const revenue = Math.round(gross * 0.12);
+  const revenue = canonicalSummary ? canonicalSummary.commission : Math.round(gross * 0.12);
   const avgValue = liveCount ? Math.round(gross / liveCount) : 0;
   const totalDecided = completedBookingsCount + cancelledBookingsCount;
   const completionRate = totalDecided > 0 ? Math.round((completedBookingsCount / totalDecided) * 100) : 100;
@@ -228,6 +240,7 @@ export const getAdminMetrics = async () => {
       avgValue,
       completionRate,
       activeSosCount,
+      ambulances: ambulancesCount,
     },
     bookingActivity,
     revenueSplit,
@@ -237,7 +250,7 @@ export const getAdminMetrics = async () => {
       id: b._id.toString(),
       service: b.serviceName,
       customerName: b.customer?.fullName || 'Customer',
-      caregiverName: b.caregiverUser?.fullName || 'Caregiver',
+      caregiverName: b.caregiverUser?.fullName || (b.caregiver ? 'Assigned Caretaker' : 'Unassigned'),
       date: b.startDateTime,
       status: b.status,
       total: b.totalAmount,

@@ -140,7 +140,7 @@ export function BookingsPage() {
       .map((b) => ({
         ...b,
         customerName: b.customerName || (b.customer?.fullName) || 'Customer',
-        caregiverName: b.caregiverName || (b.caregiver?.user?.fullName) || 'Assigned Caregiver',
+        caregiverName: b.caregiverName || (b.caregiver?.user?.fullName) || 'Unassigned',
       }))
   }, [allBookings, debouncedSearch, status, paymentFilter, range])
 

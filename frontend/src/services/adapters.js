@@ -462,7 +462,7 @@ export const adaptBooking = (raw) => {
 
   // Caregiver resolution
   let caregiverId = ''
-  let caregiverName = raw.caregiverName || 'Caregiver'
+  let caregiverName = raw.caregiverName || 'Unassigned'
   let caregiverUser = null
   if (raw.caregiver && typeof raw.caregiver === 'object') {
     caregiverId = String(raw.caregiver._id || raw.caregiver.id || '')
@@ -512,7 +512,7 @@ export const adaptBooking = (raw) => {
   // Pricing normalization
   const rate = Number(raw.hourlyRate ?? 200)
   const subtotal = Number(raw.subtotal ?? (rate * hours))
-  const platformFee = Number(raw.platformFee ?? 99)
+  const platformFee = Number(raw.platformFee ?? 49)
   const tax = Number(raw.tax ?? Math.round((subtotal + platformFee) * 0.18))
   const total = Number(raw.totalAmount ?? raw.total ?? (subtotal + platformFee + tax))
 
@@ -617,7 +617,9 @@ export const adaptBooking = (raw) => {
       if (['released', 'settled', 'paid'].includes(ps)) return 'Paid'
       if (ps === 'escrow_held' || ps === 'escrow held') return 'Escrow Held'
       if (ps === 'refunded') return 'Refunded'
-      if (ps === 'cancelled' || ['Cancelled', 'Rejected', 'Expired'].includes(normalizedStatus)) return 'Cancelled'
+      if (ps === 'cancelled' || normalizedStatus === 'Cancelled') return 'Cancelled'
+      if (normalizedStatus === 'Expired') return 'Expired'
+      if (normalizedStatus === 'Rejected') return 'Rejected'
       return 'Payment Pending'
     })(),
     isPaymentDue:
@@ -1547,6 +1549,9 @@ export const adaptTransaction = (raw) => {
     : (raw.date || new Date().toISOString().slice(0, 10))
 
   const bookingObj = raw.booking && typeof raw.booking === 'object' ? raw.booking : null
+  const rawBookingId = bookingObj?._id
+    ? String(bookingObj._id)
+    : (typeof raw.booking === 'string' ? raw.booking : (raw.bookingId ? String(raw.bookingId) : ''))
   const bookingId = bookingObj
     ? (bookingObj.bookingNumber || (bookingObj._id ? String(bookingObj._id) : ''))
     : (raw.booking ? String(raw.booking) : raw.bookingId || '—')
@@ -1556,15 +1561,25 @@ export const adaptTransaction = (raw) => {
 
   const caregiverObj = raw.caregiver && typeof raw.caregiver === 'object' ? raw.caregiver : null
   const caregiverUserObj = caregiverObj?.user && typeof caregiverObj.user === 'object' ? caregiverObj.user : null
-  const caregiverName = caregiverUserObj?.fullName || caregiverUserObj?.name || caregiverObj?.fullName || caregiverObj?.name || raw.caregiverUser?.fullName || raw.caregiverName || 'Caretaker'
+  const caregiverName = caregiverUserObj?.fullName || caregiverUserObj?.name || caregiverObj?.fullName || caregiverObj?.name || raw.caregiverUser?.fullName || raw.caregiverName || 'Unassigned'
 
   const service = bookingObj?.serviceName || raw.serviceName || raw.service || 'Healthcare Caretaking'
   const amount = Number(raw.amount || 0)
 
+  const bookingStatus = String(bookingObj?.status || '').toLowerCase()
+  const bookingPaymentStatus = String(bookingObj?.paymentStatus || '').toLowerCase()
+  const txStatus = String(raw.status || '').toLowerCase()
+
   const isCancelled =
-    String(raw.status).toLowerCase() === 'cancelled' ||
-    bookingObj?.status === 'cancelled' ||
-    (String(raw.status).toLowerCase() === 'refunded' && !bookingObj?.paidAt && !raw.gatewayPaymentId)
+    txStatus === 'cancelled' ||
+    ['cancelled', 'rejected', 'expired'].includes(bookingStatus) ||
+    (txStatus === 'refunded' && !bookingObj?.paidAt && !raw.gatewayPaymentId)
+
+  const isAwaitingPayment =
+    !isCancelled &&
+    Boolean(bookingObj) &&
+    ['unpaid', 'pending'].includes(bookingPaymentStatus) &&
+    txStatus === 'escrow_held'
 
   const commission = isCancelled ? 0 : Number(raw.breakdown?.commission ?? raw.commission ?? Math.round(amount * 0.12))
   const payout = isCancelled ? 0 : Number(raw.breakdown?.caregiverPayout ?? raw.payout ?? Math.max(0, amount - commission))
@@ -1573,6 +1588,7 @@ export const adaptTransaction = (raw) => {
     ...raw,
     _id: raw._id || id,
     id,
+    rawBookingId,
     bookingId,
     customerId: customerObj?._id || raw.customerId || '',
     caregiverId: caregiverObj?._id || raw.caregiverId || '',
@@ -1583,8 +1599,8 @@ export const adaptTransaction = (raw) => {
     amount,
     commission,
     payout,
-    method: raw.paymentMethod || raw.method || 'UPI · HDFC',
-    status: isCancelled ? 'Cancelled' : normalizePaymentStatus(raw.status),
+    method: raw.paymentMethod || raw.method || (isAwaitingPayment ? 'Not Paid' : 'Online Payment'),
+    status: isCancelled ? 'Cancelled' : (isAwaitingPayment ? 'Payment Pending' : normalizePaymentStatus(raw.status)),
     type: isCancelled ? 'Cancellation' : (raw.type === 'refund' ? 'Refund' : (raw.type || 'Booking Payment')),
     breakdown: raw.breakdown || {
       baseAmount: Math.max(0, amount - commission),
@@ -1612,7 +1628,13 @@ export const adaptPayout = (raw) => {
   const caregiverUserObj = caregiverObj?.user && typeof caregiverObj.user === 'object' ? caregiverObj.user : null
   const caregiverName = caregiverUserObj?.fullName || caregiverUserObj?.name || caregiverObj?.fullName || caregiverObj?.name || raw.caregiverUser?.fullName || raw.caregiverName || 'Caretaker'
 
-  const method = raw.disbursalMethod || raw.method || 'HDFC •••• 4412'
+  const bankObj = caregiverObj?.bank || raw.recipientDetails || null
+  const bankHint = bankObj?.upiId
+    ? `UPI (${bankObj.upiId})`
+    : bankObj?.accountNumber
+      ? `Bank •••• ${String(bankObj.accountNumber).slice(-4)}`
+      : null
+  const method = raw.disbursalMethod || raw.method || bankHint || 'Bank Transfer'
 
   return {
     ...raw,
@@ -1647,17 +1669,25 @@ export const adaptCommission = (raw) => {
 
   const txnSuffix = raw.transactionNumber ? raw.transactionNumber.split('-').pop() : ''
   const id = raw.id || raw.commissionId || (txnSuffix ? `CM-${txnSuffix}` : 'CM-000')
-  const isSettled = raw.status === 'released' || raw.status === 'Settled'
+  const rawStatus = String(raw.status || '').toLowerCase()
+  const isCancelled = rawStatus === 'cancelled' || rawStatus === 'refunded'
+  const isSettled = rawStatus === 'released' || rawStatus === 'settled'
 
   const bookingObj = raw.booking && typeof raw.booking === 'object' ? raw.booking : null
   const bookingId = raw.bookingId || bookingObj?.bookingNumber || (bookingObj?._id ? String(bookingObj._id) : '—')
 
   const caregiverObj = raw.caregiver && typeof raw.caregiver === 'object' ? raw.caregiver : null
   const caregiverUserObj = caregiverObj?.user && typeof caregiverObj.user === 'object' ? caregiverObj.user : null
-  const caregiverName = caregiverUserObj?.fullName || caregiverUserObj?.name || caregiverObj?.fullName || caregiverObj?.name || raw.caregiverUser?.fullName || raw.caregiverName || 'Caretaker'
+  const caregiverName = caregiverUserObj?.fullName || caregiverUserObj?.name || caregiverObj?.fullName || caregiverObj?.name || raw.caregiverUser?.fullName || raw.caregiverName || 'Unassigned'
 
-  const commissionAmount = Number(raw.breakdown?.commission ?? raw.commission ?? (raw.amount ? Math.round(raw.amount * 0.12) : 0))
-  const baseAmount = Number(raw.base || raw.breakdown?.baseAmount || (raw.amount ? Math.max(0, Math.round(raw.amount / 1.18) - 49) : 0))
+  // getAdminCommissions returns pre-computed commission records (`amount` is already the 12% commission and `base` is the booking base).
+  const isPrecomputed = raw.base !== undefined || raw.commissionId !== undefined || String(raw.id || '').startsWith('CM-')
+  const commissionAmount = isCancelled
+    ? 0
+    : isPrecomputed
+      ? Number(raw.commission ?? raw.amount ?? 0)
+      : Number(raw.breakdown?.commission ?? raw.commission ?? (raw.amount ? Math.round(raw.amount * 0.12) : 0))
+  const baseAmount = Number(raw.base ?? raw.breakdown?.baseAmount ?? (raw.amount || 0))
 
   return {
     ...raw,
@@ -1668,7 +1698,7 @@ export const adaptCommission = (raw) => {
     rate: raw.rate || '12%',
     amount: commissionAmount,
     date: raw.date || (raw.createdAt ? new Date(raw.createdAt).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10)),
-    status: isSettled ? 'Settled' : 'Accrued',
+    status: isCancelled ? (rawStatus === 'refunded' ? 'Refunded' : 'Cancelled') : (isSettled ? 'Settled' : 'Accrued'),
   }
 }
 

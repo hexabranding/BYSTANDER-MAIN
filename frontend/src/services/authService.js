@@ -608,7 +608,7 @@ export const registerCaregiver = async (payload) => {
  */
 export const getMe = async () => {
   try {
-    const response = await apiClient.get('/auth/me');
+    const response = await apiClient.get('/auth/me', { timeoutMs: 8000 });
     const { user, profile } = response.data || {};
     return {
       ok: true,
@@ -636,12 +636,53 @@ export const logout = async () => {
   return { ok: true };
 };
 
+/**
+ * Request a password reset link email (POST /api/auth/forgot-password).
+ */
+export const requestPasswordReset = async (email) => {
+  try {
+    const response = await apiClient.post('/auth/forgot-password', { email });
+    return {
+      ok: true,
+      message: response.message || 'If an account exists with this email, a password reset link has been sent.',
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error.message || 'Unable to process password reset request.',
+      error,
+    };
+  }
+};
+
+/**
+ * Complete password reset with a valid email token (POST /api/auth/reset-password).
+ */
+export const resetPassword = async ({ token, password }) => {
+  try {
+    const response = await apiClient.post('/auth/reset-password', { token, password });
+    clearAuthToken();
+    return {
+      ok: true,
+      message: response.message || 'Your password has been reset successfully.',
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error.message || 'This reset link is invalid or has expired.',
+      error,
+    };
+  }
+};
+
 export const authService = {
   login,
   requestGuestOtp,
   validateGuestOtp,
   verifyGuestOtp,
   setPassword,
+  requestPasswordReset,
+  resetPassword,
   registerCustomer,
   registerCaregiver,
   getMe,

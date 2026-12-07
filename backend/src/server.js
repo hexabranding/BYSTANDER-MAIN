@@ -36,6 +36,7 @@ import testPaymentRoutes from './routes/testPaymentRoutes.js';
 import paymentRoutes from './routes/paymentRoutes.js';
 import geoRoutes from './routes/geoRoutes.js';
 import hospitalRoutes from './routes/hospitalRoutes.js';
+import contactRoutes from './routes/contactRoutes.js';
 import { assertValidJwtSecret } from './utils/auth.js';
 import { assertValidOtpSecret } from './utils/otpUtils.js';
 
@@ -136,6 +137,7 @@ app.get('/api/pricing/config', getPublicPricingConfig);
 app.post('/api/pricing/quote', getPublicBookingQuote);
 app.use('/api/admin/hospitals', hospitalRoutes);
 app.use('/api/hospitals', hospitalRoutes);
+app.use('/api/contact', contactRoutes);
 app.use('/api/admin/customers', (req, res, next) => {
   req.url = '/customers' + (req.url === '/' ? '' : req.url);
   adminUserRoutes(req, res, next);

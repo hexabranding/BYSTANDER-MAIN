@@ -15,6 +15,58 @@ import {
   calculateDistanceKm,
 } from '../utils/geoUtils.js';
 
+const CONFIRMED_CAREGIVER_STATUSES = new Set(['confirmed', 'in_progress', 'completed']);
+
+const stripPhoneFromInstructions = (text = '') =>
+  String(text || '')
+    .replace(/Emergency Contact Phone:\s*[^\n]*/gi, 'Emergency Contact Phone: [Hidden until confirmed]')
+    .replace(/(?:\+?\d[\d\s-]{7,}\d)/g, '[Hidden]');
+
+/**
+ * Redacts customer name, phone, email, exact street address, landmark, and precise GPS
+ * coordinates from a booking payload until a caregiver is confirmed on the booking.
+ * Preserves coarse area, city, district, state, pincode, and distanceKm for job matching.
+ *
+ * @param {Object} rawBooking
+ * @returns {Object}
+ */
+export const redactBookingForUnconfirmedCaregiver = (rawBooking) => {
+  if (!rawBooking || typeof rawBooking !== 'object') return rawBooking;
+  const obj = rawBooking.toObject ? rawBooking.toObject() : { ...rawBooking };
+
+  if (obj.customer && typeof obj.customer === 'object') {
+    obj.customer = {
+      _id: obj.customer._id,
+      fullName: 'Verified Client',
+      avatar: '',
+    };
+  } else {
+    obj.customerName = 'Verified Client';
+  }
+
+  if (obj.location && typeof obj.location === 'object') {
+    const { addressLine, landmark, coordinates, ...safeLoc } = obj.location;
+    obj.location = {
+      ...safeLoc,
+      addressLine: '',
+      landmark: '',
+    };
+  }
+
+  if (obj.patientDetails && typeof obj.patientDetails === 'object') {
+    obj.patientDetails = {
+      ...obj.patientDetails,
+      name: 'Patient',
+      specialInstructions: obj.patientDetails.specialInstructions
+        ? stripPhoneFromInstructions(obj.patientDetails.specialInstructions)
+        : obj.patientDetails.specialInstructions,
+    };
+  }
+
+  obj.isContactHidden = true;
+  return obj;
+};
+
 /**
  * Check if the current MongoDB connection supports multi-document ACID transactions.
  * Requires a Replica Set or Sharded cluster topology.
@@ -501,12 +553,12 @@ export const createBooking = async (customerId, bookingData) => {
         continue; // Exclude caregivers outside the 30 km radius
       }
 
-      // Real-time Socket.IO emission targeted to this specific caregiver within radius
+      // Real-time Socket.IO emission targeted to this specific caregiver within radius (PII redacted until confirmed)
       if (io) {
-        const payloadForCaregiver = {
+        const payloadForCaregiver = redactBookingForUnconfirmedCaregiver({
           ...(populated || createdBooking.toObject?.() || createdBooking),
           distanceKm: geoCheck.distanceKm !== null ? geoCheck.distanceKm : 5.0,
-        };
+        });
         io.to(`user:${cg.user}`).emit('booking:broadcast', payloadForCaregiver);
       }
 
@@ -546,39 +598,53 @@ export const createBooking = async (customerId, bookingData) => {
 export const getBookings = async (user, query = {}) => {
   const { status, page = 1, limit = 10 } = query;
   const filter = {};
+  let caregiverProfileForListing = null;
 
   // Object-Level Authorization Filter
   if (user.role === 'customer') {
     filter.customer = user._id;
     // Auto-expire broadcast requests that reached 1 hour without any applicants
     if (mongoose.connection?.readyState !== 0 && typeof Booking.updateMany === 'function') {
-      await Booking.updateMany(
-        {
-          customer: user._id,
-          caregiver: null,
-          status: 'pending',
-          broadcastExpiresAt: { $lt: new Date() },
-          $or: [{ applicants: { $exists: false } }, { applicants: { $size: 0 } }],
-        },
-        { $set: { status: 'expired' } },
-      ).catch(() => {});
+      const expireQuery = {
+        customer: user._id,
+        caregiver: null,
+        status: 'pending',
+        broadcastExpiresAt: { $lt: new Date() },
+        $or: [{ applicants: { $exists: false } }, { applicants: { $size: 0 } }],
+      };
+      const expiringIds = await Booking.find(expireQuery).distinct('_id').catch(() => []);
+      if (expiringIds.length > 0) {
+        await Booking.updateMany(
+          { _id: { $in: expiringIds } },
+          { $set: { status: 'expired' } },
+        ).catch(() => {});
+        await Transaction.updateMany(
+          { booking: { $in: expiringIds }, status: 'escrow_held' },
+          { $set: { status: 'cancelled', cancelledAt: new Date() } },
+        ).catch(() => {});
+      }
     }
   } else if (user.role === 'caregiver') {
+    caregiverProfileForListing = await CaregiverProfile.findOne({ user: user._id })
+      .select('verificationStatus gender city area district coordinates maxDistanceKm address')
+      .lean();
+    const isVerifiedCaregiver = caregiverProfileForListing?.verificationStatus === 'verified';
+
     const isAssignedOnly =
       query.assignedOnly === true ||
       query.assignedOnly === 'true' ||
       query.scope === 'assigned' ||
       query.scope === 'bookings';
 
-    if (isAssignedOnly) {
+    // Unverified caregivers cannot view open broadcasts; they only see bookings already assigned to them
+    if (isAssignedOnly || !isVerifiedCaregiver) {
       filter.caregiverUser = user._id;
       if (status && status !== 'all') {
         filter.status = status;
       }
     } else {
-      // Caregivers see bookings assigned to them OR open broadcast requests available for claiming (excluding ones they declined)
-      const caregiverProfile = await CaregiverProfile.findOne({ user: user._id }).select('gender');
-      const caregiverGender = caregiverProfile?.gender || user.gender;
+      // Verified caregivers see bookings assigned to them OR open broadcast requests available for claiming
+      const caregiverGender = caregiverProfileForListing?.gender || user.gender;
 
       let genderMatch = ['Any', null];
       if (caregiverGender) {
@@ -678,12 +744,10 @@ export const getBookings = async (user, query = {}) => {
     Booking.countDocuments(filter),
   ]);
 
-  // Caregiver view: attach calculated distanceKm and filter open broadcast shifts to 30 km radius
+  // Caregiver view: attach calculated distanceKm, filter open broadcast shifts to 30 km radius, and redact customer PII until confirmed
   if (user.role === 'caregiver') {
-    const cgProfile = await CaregiverProfile.findOne({ user: user._id })
-      .select('city area district coordinates maxDistanceKm address')
-      .lean();
-
+    const cgProfile = caregiverProfileForListing;
+    const isVerifiedCaregiver = cgProfile?.verificationStatus === 'verified';
     const allowedRadius = Math.min(DEFAULT_BROADCAST_RADIUS_KM, cgProfile?.maxDistanceKm || DEFAULT_BROADCAST_RADIUS_KM);
 
     const mappedBookings = [];
@@ -698,9 +762,11 @@ export const getBookings = async (user, query = {}) => {
       const geo = isWithinRadius(bObj.location, cgProfile, allowedRadius);
       bObj.distanceKm = geo.distanceKm !== null ? geo.distanceKm : 5.0;
 
-      // Keep if assigned to this caregiver, OR if it's an open broadcast within 30 km radius
-      if (isAssignedToMe || geo.isWithin) {
-        mappedBookings.push(bObj);
+      // Keep if assigned to this caregiver, OR if verified caregiver and open broadcast within 30 km radius
+      if (isAssignedToMe || (isVerifiedCaregiver && geo.isWithin)) {
+        const isConfirmedForMe =
+          isAssignedToMe && CONFIRMED_CAREGIVER_STATUSES.has(String(bObj.status || '').toLowerCase());
+        mappedBookings.push(isConfirmedForMe ? bObj : redactBookingForUnconfirmedCaregiver(bObj));
       }
     }
 
@@ -788,8 +854,20 @@ export const getBookingById = async (user, bookingId) => {
     booking.declinedByCaregivers &&
       booking.declinedByCaregivers.some((d) => (d?._id || d).toString() === user._id.toString()),
   );
-  const isBroadcastOpen = !booking.caregiver && booking.status === 'pending' && user.role === 'caregiver';
+  let isBroadcastOpen = !booking.caregiver && booking.status === 'pending' && user.role === 'caregiver';
   const isAdmin = user.role === 'admin';
+
+  // Only verified caregivers may access open broadcast details
+  let cgProfileForDetail = null;
+  if (user.role === 'caregiver' && (isBroadcastOpen || mongoose.connection?.readyState === 1)) {
+    cgProfileForDetail = await CaregiverProfile.findOne({ user: user._id })
+      .select('verificationStatus city area district coordinates maxDistanceKm address')
+      .lean()
+      .catch(() => null);
+    if (isBroadcastOpen && cgProfileForDetail?.verificationStatus !== 'verified') {
+      isBroadcastOpen = false;
+    }
+  }
 
   if (!isCustomer && !isAssignedCaregiver && !isApplicant && !isBroadcastOpen && !isDeclinedCaregiver && !isAdmin) {
     const err = new Error('You are not authorized to view this booking record');
@@ -798,7 +876,7 @@ export const getBookingById = async (user, bookingId) => {
     throw err;
   }
 
-  const bookingObj = booking.toObject ? booking.toObject() : booking;
+  let bookingObj = booking.toObject ? booking.toObject() : booking;
 
   // 1-Hour Broadcast Expiry Check
   const isBroadcast = !booking.caregiver;
@@ -811,6 +889,10 @@ export const getBookingById = async (user, bookingId) => {
       bookingObj.isBroadcastExpired = true;
       if (mongoose.connection?.readyState !== 0 && typeof Booking.updateOne === 'function') {
         Booking.updateOne({ _id: booking._id }, { $set: { status: 'expired' } }).catch(() => {});
+        Transaction.updateOne(
+          { booking: booking._id, status: 'escrow_held' },
+          { $set: { status: 'cancelled', cancelledAt: new Date() } },
+        ).catch(() => {});
       }
     } else if (hasApplicants) {
       bookingObj.isBroadcastClosed = true;
@@ -827,6 +909,18 @@ export const getBookingById = async (user, bookingId) => {
         at: customerReview.createdAt,
       };
       bookingObj.customerReview = customerReview;
+    }
+  }
+
+  if (user.role === 'caregiver') {
+    if (cgProfileForDetail) {
+      const geo = isWithinRadius(bookingObj.location, cgProfileForDetail, DEFAULT_BROADCAST_RADIUS_KM);
+      bookingObj.distanceKm = geo.distanceKm !== null ? geo.distanceKm : 5.0;
+    }
+    const isConfirmedForMe =
+      isAssignedCaregiver && CONFIRMED_CAREGIVER_STATUSES.has(String(bookingObj.status || '').toLowerCase());
+    if (!isConfirmedForMe) {
+      bookingObj = redactBookingForUnconfirmedCaregiver(bookingObj);
     }
   }
 
@@ -1102,7 +1196,7 @@ export const acceptBooking = async (user, bookingId) => {
       console.error('Acceptance notification error:', notifErr.message);
     }
 
-    return booking.populate([
+    const populatedBroadcast = await booking.populate([
       { path: 'customer', select: 'fullName email phone' },
       { path: 'service', select: 'name slug category baseHourlyRate' },
       {
@@ -1112,6 +1206,7 @@ export const acceptBooking = async (user, bookingId) => {
       },
       { path: 'applicants.caregiverUser', select: 'fullName email phone avatar' },
     ]);
+    return redactBookingForUnconfirmedCaregiver(populatedBroadcast);
   });
 };
 

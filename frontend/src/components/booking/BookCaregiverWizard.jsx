@@ -117,6 +117,22 @@ const todayISO = () => {
   return `${year}-${month}-${day}`
 }
 
+const isPastCalendarDate = (dateStr) => Boolean(dateStr && String(dateStr) < todayISO())
+
+const isPastDateTime = (dateStr, timeStr) => {
+  if (!dateStr) return false
+  if (String(dateStr) < todayISO()) return true
+  if (String(dateStr) === todayISO() && timeStr) {
+    const [y, m, d] = String(dateStr).split('-').map(Number)
+    const [hh, mm] = String(timeStr).split(':').map(Number)
+    const dt = new Date(y, m - 1, d, hh, mm, 0)
+    if (!Number.isNaN(dt.getTime()) && dt.getTime() <= Date.now()) {
+      return true
+    }
+  }
+  return false
+}
+
 const getNextUpcomingTime = () => {
   const now = new Date(Date.now() + 30 * 60 * 1000)
   const mins = now.getMinutes()
@@ -469,13 +485,16 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
           Boolean(form.area?.trim()) &&
           Boolean(form.district?.trim())
         if (isUrgent) {
-          return settingValid && terms && Number(form.hours || 2) >= 2
+          return settingValid && terms && Number(form.hours || 2) >= 2 && !isPastCalendarDate(form.date || todayISO())
         }
         return settingValid
       }
       case 'schedule': {
         const bType = form.bookingType || 'hourly'
-        const hasDateAndTime = Boolean(form.date) && Boolean(form.startTime)
+        const hasDateAndTime =
+          Boolean(form.date) &&
+          Boolean(form.startTime) &&
+          !isPastDateTime(form.date, form.startTime)
         if (bType === 'daily') {
           return hasDateAndTime && Number(form.days || days) >= 1
         }
@@ -1017,7 +1036,14 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
       const [year, month, day] = targetDate.split('-').map(Number)
       let localStartDate = new Date(year, month - 1, day, startHour, startMin, 0)
 
-      if (isNaN(localStartDate.getTime()) || localStartDate.getTime() <= Date.now() + 5 * 60 * 1000) {
+      if (isPastCalendarDate(targetDate) || (!isUrgent && isNaN(localStartDate.getTime())) || (!isUrgent && localStartDate.getTime() <= Date.now())) {
+        toast.error('Invalid shift schedule', {
+          description: 'Please select today or a future date and time.',
+        })
+        return
+      }
+
+      if (isUrgent && (isNaN(localStartDate.getTime()) || localStartDate.getTime() <= Date.now() + 5 * 60 * 1000)) {
         const upcoming = getNextUpcomingTime()
         const [uH, uM] = upcoming.startTime.split(':').map(Number)
         const [uY, uMo, uD] = upcoming.date.split('-').map(Number)
@@ -1940,15 +1966,32 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
                     </div>
 
                     <div className="grid gap-4 sm:grid-cols-2">
-                      <FormField label="Starting date" required>
+                      <FormField
+                        label="Starting date"
+                        required
+                        error={isPastCalendarDate(form.date) ? 'Please select today or a future date' : undefined}
+                      >
                         <Input
                           type="date"
                           min={todayISO()}
+                          error={isPastCalendarDate(form.date)}
                           value={form.date}
-                          onChange={(e) => set({ date: e.target.value })}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            if (val && isPastCalendarDate(val)) {
+                              toast.error('Past dates are not allowed. Reset to today.')
+                              set({ date: todayISO() })
+                              return
+                            }
+                            set({ date: val })
+                          }}
                         />
                       </FormField>
-                      <FormField label="Start time" required>
+                      <FormField
+                        label="Start time"
+                        required
+                        error={!isPastCalendarDate(form.date) && isPastDateTime(form.date, form.startTime) ? 'Choose a future time for today' : undefined}
+                      >
                         <Select value={form.startTime} onChange={(e) => set({ startTime: e.target.value })}>
                           {TIME_OPTIONS.map((t) => (
                             <option key={t} value={t}>
@@ -2477,12 +2520,24 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
                 />
                 <CardBody className="space-y-3">
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
-                    <FormField label="Date">
+                    <FormField
+                      label="Date"
+                      error={isPastCalendarDate(form.date) ? 'Select today or a future date' : undefined}
+                    >
                       <Input
                         type="date"
                         min={todayISO()}
+                        error={isPastCalendarDate(form.date)}
                         value={form.date || todayISO()}
-                        onChange={(e) => set({ date: e.target.value })}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          if (val && isPastCalendarDate(val)) {
+                            toast.error('Past dates are not allowed. Reset to today.')
+                            set({ date: todayISO() })
+                            return
+                          }
+                          set({ date: val })
+                        }}
                       />
                     </FormField>
                     <FormField label="Start time">

@@ -10,6 +10,7 @@ import {
   LogIn,
   LogOut,
   MapPin,
+  Phone,
   PlayCircle,
   Star,
   User,
@@ -428,6 +429,9 @@ export function JobDetailsPage() {
               <Row icon={MapPin} label="Area" value={job.area} />
               <Row icon={MapPin} label="City" value={job.city} />
               <Row icon={MapPin} label="Distance from you" value={`${job.distanceKm} km`} />
+              <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-muted">
+                Exact house address and customer contact number unlock only after you are confirmed for this shift.
+              </p>
             </CardBody>
           </Card>
 
@@ -645,6 +649,9 @@ export function JobDetailsPage() {
             <Row icon={CalendarDays} label="Date" value={formatDate(booking.date, { long: true })} />
             <Row icon={Clock} label="Shift" value={`${booking.startTime} · ${formatDuration(booking.hours, { short: true })}`} />
             <Row icon={MapPin} label="Address" value={booking.address} />
+            {(booking.customerPhone || booking.customer?.phone) ? (
+              <Row icon={Phone} label="Customer contact" value={booking.customerPhone || booking.customer?.phone} />
+            ) : null}
             <Row icon={Briefcase} label="Care type" value={booking.careType} />
           </CardBody>
         </Card>

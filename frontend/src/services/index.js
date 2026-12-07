@@ -49,6 +49,9 @@ export { default as financeService } from './financeService.js'
 export * from './documentService.js'
 export { default as documentService } from './documentService.js'
 
+export * from './contactService.js'
+export { default as contactService } from './contactService.js'
+
 export * from './socket.js'
 export { default as socketService } from './socket.js'
 

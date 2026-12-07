@@ -532,79 +532,61 @@ export function BookingDetailsPage() {
 
   const handlePayNow = async () => {
     const targetBookingId = booking?.dbId || booking?._id || booking?.id
-    setPaying(true)
+    const isCompleted = booking.status === 'Completed'
     const methodLabel = PAYMENT_METHODS.find((m) => m.id === payMethod)?.label || 'UPI'
+    setPaying(true)
 
     if (isMongoObjectId(targetBookingId)) {
       try {
-        await financeService.loadRazorpayScript()
-        const orderRes = await financeService.createPaymentOrder(targetBookingId)
-
-        if (typeof window !== 'undefined' && window.Razorpay && orderRes?.order?.id) {
-          const rzp = new window.Razorpay({
-            key: orderRes.order?.keyId || orderRes.keyId || 'rzp_test_bystander_sandbox',
-            amount: orderRes.order?.amount,
-            currency: orderRes.order?.currency || 'INR',
-            name: 'Bystander Healthcare',
-            description: `${booking.service || 'Bedside Care'} Shift Escrow (Test Mode)`,
-            order_id: orderRes.order?.id,
-            prefill: {
-              name: customer?.name || user?.name || 'Customer',
-              email: customer?.email || user?.email || '',
-              contact: customer?.phone || user?.phone || '',
-            },
-            theme: { color: '#06263B' },
-            handler: async function (response) {
-              try {
-                await financeService.verifyPaymentSignature({
-                  bookingId: targetBookingId,
-                  razorpay_order_id: response.razorpay_order_id,
-                  razorpay_payment_id: response.razorpay_payment_id,
-                  razorpay_signature: response.razorpay_signature,
-                })
-              } catch (vErr) {
-                console.warn('[Razorpay Verification Notice]', vErr.message)
-              }
-              const isCompleted = booking.status === 'Completed'
-              updateBooking(booking.id, { paymentStatus: isCompleted ? 'Paid' : 'Escrow Held' })
-              setPayOpen(false)
-              setPaying(false)
-              await loadBooking()
-              toast.success(
-                isCompleted
-                  ? 'Payment settled via Razorpay!'
-                  : 'Payment secured in Razorpay Escrow (Test Mode)',
-                {
-                  description: isCompleted
-                    ? `Payment Tx: ${response.razorpay_payment_id}. Caretaker payment settled.`
-                    : `Tx: ${response.razorpay_payment_id}. Funds will be held until shift completion.`,
-                }
-              )
-              if (isCompleted && !booking.customerRating) {
-                setIsMandatoryReview(true)
-                setRateOpen(true)
-              }
-            },
-            modal: {
-              ondismiss: function () {
-                setPaying(false)
+        await financeService.startRazorpayBookingCheckout({
+          bookingId: targetBookingId,
+          description: `${booking.service || 'Bedside Care'} Shift Escrow`,
+          prefill: {
+            name: customer?.name || user?.name || 'Customer',
+            email: customer?.email || user?.email || '',
+            contact: customer?.phone || user?.phone || '',
+          },
+          themeColor: '#06263B',
+          onVerified: async (response) => {
+            updateBooking(booking.id, { paymentStatus: isCompleted ? 'Paid' : 'Escrow Held' })
+            setPayOpen(false)
+            setPaying(false)
+            await loadBooking()
+            const txRef = response?.razorpay_payment_id ? `Tx: ${response.razorpay_payment_id}. ` : ''
+            toast.success(
+              isCompleted
+                ? 'Payment settled via Razorpay!'
+                : 'Payment secured in Razorpay Escrow',
+              {
+                description: isCompleted
+                  ? `${txRef}Caretaker payment settled.`
+                  : `${txRef}Funds will be held until shift completion.`,
               },
-            },
-          })
-          rzp.open()
-          return
-        }
-
-        // Fallback for offline simulation
-        await financeService.simulateBookingPayment(targetBookingId, {
-          status: 'SIMULATED_ESCROW_HELD',
+            )
+            if (isCompleted && !booking.customerRating) {
+              setIsMandatoryReview(true)
+              setRateOpen(true)
+            }
+          },
+          onFailure: (err) => {
+            setPaying(false)
+            toast.error('Payment verification failed', {
+              description: err?.message || 'Unable to verify payment with the server. No charges were confirmed.',
+            })
+          },
+          onDismiss: () => {
+            setPaying(false)
+          },
         })
       } catch (err) {
-        console.warn('[Razorpay Order Fallback]', err.message)
+        setPaying(false)
+        toast.error('Unable to start payment', {
+          description: err?.message || 'Could not initialize Razorpay checkout. Please try again.',
+        })
       }
+      return
     }
 
-    const isCompleted = booking.status === 'Completed'
     updateBooking(booking.id, { paymentStatus: isCompleted ? 'Paid' : 'Escrow Held' })
     addTransaction({
       bookingId: booking.id,
@@ -622,10 +604,10 @@ export function BookingDetailsPage() {
     setPaying(false)
     setPayOpen(false)
     await loadBooking()
-    toast.success(isCompleted ? 'Payment settled!' : 'Payment secured in simulated escrow', {
+    toast.success(isCompleted ? 'Payment settled!' : 'Payment secured in escrow', {
       description: isCompleted
         ? 'Shift payment settled.'
-        : `Simulated via ${methodLabel}. Funds release after shift completion. (Test mode only).`,
+        : `Paid via ${methodLabel}. Funds release after shift completion.`,
     })
     if (isCompleted && !booking.customerRating) {
       setIsMandatoryReview(true)
@@ -638,12 +620,20 @@ export function BookingDetailsPage() {
     if (isMongoObjectId(targetBookingId)) {
       try {
         await financeService.releaseEscrow(targetBookingId)
+        updateBooking(booking.id, { paymentStatus: 'Released' })
+        setSettleOpen(false)
+        await loadBooking()
+        toast.success('Service confirmed & payment released', {
+          description: `Payout of ${formatCurrency(booking.subtotal)} is on its way to ${caregiver?.name || 'your caretaker'}.`,
+        })
       } catch (err) {
-        await financeService.simulateBookingPayment(targetBookingId, {
-          status: 'SIMULATED_RELEASED_TO_CAREGIVER',
-        }).catch((e) => console.error('[Settlement Fallback Error]', e))
+        toast.error('Unable to release escrow payment', {
+          description: err?.message || 'Ensure payment is verified in escrow and the shift is completed.',
+        })
       }
+      return
     }
+
     advanceBooking(booking.id, 'settle')
     updateBooking(booking.id, { paymentStatus: 'Released' })
     const tx = addTransaction({

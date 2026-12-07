@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Download, Printer, Receipt, SearchX } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/context/AuthContext'
@@ -15,7 +15,7 @@ import { Pagination } from '@/components/common/Pagination'
 import { StatusBadge } from '@/components/common/StatusBadge'
 import { Modal } from '@/components/common/Modal'
 import { Button } from '@/components/common/Button'
-import { EmptyState } from '@/components/common/States'
+import { EmptyState, ErrorState } from '@/components/common/States'
 import { Logo } from '@/components/common/Logo'
 import { bookingService } from '@/services/bookingService'
 
@@ -245,32 +245,31 @@ export function InvoicesPage() {
 
   const [invoices, setInvoices] = useState([])
   const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState(null)
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('All')
   const [selected, setSelected] = useState(null)
   const debouncedSearch = useDebouncedValue(search)
 
-  useEffect(() => {
-    let mounted = true
+  const fetchInvoices = useCallback(async () => {
     setIsLoading(true)
-    bookingService
-      .getBookings({ limit: 50 })
-      .then((res) => {
-        if (!mounted) return
-        if (Array.isArray(res?.bookings)) {
-          setInvoices(res.bookings)
-        }
-      })
-      .catch((err) => {
-        console.warn('[Customer Invoices Warning]', err.message)
-      })
-      .finally(() => {
-        if (mounted) setIsLoading(false)
-      })
-    return () => {
-      mounted = false
+    setError(null)
+    try {
+      const res = await bookingService.getBookings({ limit: 100 })
+      if (Array.isArray(res?.bookings)) {
+        setInvoices(res.bookings)
+      }
+    } catch (err) {
+      console.warn('[Customer Invoices Warning]', err.message)
+      setError(err?.message || 'Unable to load invoices right now.')
+    } finally {
+      setIsLoading(false)
     }
   }, [])
+
+  useEffect(() => {
+    fetchInvoices()
+  }, [fetchInvoices])
 
   const statusTabs = useMemo(() => {
     const seen = []
@@ -355,6 +354,17 @@ export function InvoicesPage() {
     },
   ]
 
+  if (error && !invoices.length) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Invoices" subtitle="Review and download tax invoices for your care bookings." />
+        <div className="rounded-card border border-line bg-white shadow-card">
+          <ErrorState title="Unable to load invoices" description={error} onRetry={fetchInvoices} />
+        </div>
+      </div>
+    )
+  }
+
   if (!isLoading && !invoices.length) {
     return (
       <div className="space-y-6">
@@ -404,7 +414,7 @@ export function InvoicesPage() {
         />
       </div>
 
-      {filtered.length === 0 ? (
+      {!isLoading && filtered.length === 0 ? (
         <div className="rounded-card border border-line bg-white shadow-card">
           <EmptyState
             icon={SearchX}
@@ -428,6 +438,7 @@ export function InvoicesPage() {
           <DataTable
             columns={columns}
             data={pageItems}
+            loading={isLoading}
             keyExtractor={(row) => row.id}
             onRowClick={(row) => setSelected(row)}
             initialSort={{ key: 'date', dir: 'desc' }}

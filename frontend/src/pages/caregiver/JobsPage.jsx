@@ -37,6 +37,7 @@ export function JobsPage() {
   const myUserId = String(user?._id || user?.id || '')
   const caregiver = caregivers?.find((c) => c.id === myId) || caregivers?.[0]
   const [profileGender, setProfileGender] = useState(null)
+  const [profileVerificationStatus, setProfileVerificationStatus] = useState(null)
   const [profileLocation, setProfileLocation] = useState(null)
 
   useEffect(() => {
@@ -46,6 +47,7 @@ export function JobsPage() {
       .then((data) => {
         if (active && data) {
           if (data.gender) setProfileGender(data.gender)
+          if (data.verificationStatus) setProfileVerificationStatus(data.verificationStatus)
           setProfileLocation({
             city: data.city,
             district: data.district,
@@ -59,6 +61,10 @@ export function JobsPage() {
       active = false
     }
   }, [])
+
+  const isVerifiedCaregiver =
+    String(profileVerificationStatus || user?.verificationStatus || caregiver?.verificationStatus || '')
+      .toLowerCase() === 'verified'
 
   const caregiverGender = profileGender || user?.gender || caregiver?.gender || ''
 
@@ -390,6 +396,20 @@ export function JobsPage() {
           </Button>
         }
       />
+
+      {!isVerifiedCaregiver ? (
+        <div className="flex flex-col gap-3 rounded-card border border-warning-400/40 bg-warning-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="font-display text-sm font-bold text-warning-800">Verification required to view open broadcasts</p>
+            <p className="mt-0.5 text-xs text-warning-800/90">
+              Complete document verification to unlock nearby care requests. Customer phone numbers and exact house addresses remain hidden until a booking is confirmed.
+            </p>
+          </div>
+          <Button variant="primary" size="sm" to="/caregiver/documents" className="shrink-0">
+            Verify documents
+          </Button>
+        </div>
+      ) : null}
 
       <Tabs
         tabs={[

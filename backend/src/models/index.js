@@ -19,3 +19,5 @@ export { Blacklist } from './Blacklist.js';
 export { PlatformSettings } from './PlatformSettings.js';
 export { Ambulance } from './Ambulance.js';
 export { OtpToken } from './OtpToken.js';
+export { PasswordResetToken } from './PasswordResetToken.js';
+export { ContactEnquiry } from './ContactEnquiry.js';

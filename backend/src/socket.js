@@ -1,8 +1,29 @@
 import { Server } from 'socket.io';
+import mongoose from 'mongoose';
 import { verifyToken } from './utils/auth.js';
-import { User } from './models/index.js';
+import { User, Booking } from './models/index.js';
 
 let io = null;
+
+/**
+ * Checks whether an authenticated socket user is strictly the customer
+ * or the assigned caregiver for the given booking.
+ */
+export const canAccessBookingRoom = async (user, bookingId) => {
+  if (!user?._id || !bookingId || !mongoose.Types.ObjectId.isValid(String(bookingId))) {
+    return false;
+  }
+
+  const booking = await Booking.findById(bookingId).select('customer caregiverUser').lean();
+  if (!booking) {
+    return false;
+  }
+
+  const userId = String(user._id);
+  const isCustomer = Boolean(booking.customer && String(booking.customer) === userId);
+  const isCaregiver = Boolean(booking.caregiverUser && String(booking.caregiverUser) === userId);
+  return isCustomer || isCaregiver;
+};
 
 /**
  * Initializes the Socket.IO server on top of the Node HTTP server.
@@ -45,7 +66,7 @@ export const initSocket = (httpServer, clientUrl = 'http://localhost:5173') => {
       if (token) {
         try {
           const decoded = verifyToken(token);
-          const user = await User.findById(decoded.id).select('_id name role email status');
+          const user = await User.findById(decoded.id).select('_id fullName name role email status');
           if (user && user.status !== 'blocked') {
             socket.user = user;
           }
@@ -69,25 +90,46 @@ export const initSocket = (httpServer, clientUrl = 'http://localhost:5173') => {
       socket.join(`role:${socket.user.role}`);
     }
 
-    // Join booking conversation room
-    socket.on('join_booking', ({ bookingId }) => {
-      if (!bookingId) return;
-      socket.join(`booking:${bookingId}`);
+    // Join booking conversation room (strictly restricted to that booking's customer & caregiver)
+    socket.on('join_booking', async ({ bookingId } = {}, ack) => {
+      try {
+        const allowed = await canAccessBookingRoom(socket.user, bookingId);
+        if (!allowed) {
+          socket.emit('booking_join_error', {
+            bookingId: bookingId || null,
+            message: 'Forbidden: Only the booking customer and assigned caregiver may join this chat room.',
+          });
+          if (typeof ack === 'function') {
+            ack({ ok: false, error: 'Forbidden' });
+          }
+          return;
+        }
+        socket.join(`booking:${bookingId}`);
+        if (typeof ack === 'function') {
+          ack({ ok: true });
+        }
+      } catch (err) {
+        if (typeof ack === 'function') {
+          ack({ ok: false, error: 'Unable to join booking room' });
+        }
+      }
     });
 
     // Leave booking conversation room
-    socket.on('leave_booking', ({ bookingId }) => {
+    socket.on('leave_booking', ({ bookingId } = {}) => {
       if (!bookingId) return;
       socket.leave(`booking:${bookingId}`);
     });
 
-    // Live typing status
-    socket.on('typing', ({ bookingId, isTyping }) => {
-      if (!bookingId) return;
+    // Live typing status (strictly restricted to joined room participants)
+    socket.on('typing', ({ bookingId, isTyping } = {}) => {
+      if (!socket.user?._id || !bookingId || !socket.rooms.has(`booking:${bookingId}`)) {
+        return;
+      }
       socket.to(`booking:${bookingId}`).emit('typing', {
         bookingId,
-        userId: socket.user?._id,
-        userName: socket.user?.name || 'Someone',
+        userId: socket.user._id,
+        userName: socket.user.fullName || socket.user.name || 'Someone',
         isTyping: Boolean(isTyping),
       });
     });
@@ -106,4 +148,4 @@ export const initSocket = (httpServer, clientUrl = 'http://localhost:5173') => {
  */
 export const getIO = () => io;
 
-export default { initSocket, getIO };
+export default { initSocket, getIO, canAccessBookingRoom };

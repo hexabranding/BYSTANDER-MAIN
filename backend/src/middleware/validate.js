@@ -155,3 +155,94 @@ export const validateLogin = (req, res, next) => {
   req.body.identifier = id.trim();
   next();
 };
+
+/**
+ * Validate forgot-password request payload.
+ */
+export const validateForgotPassword = (req, res, next) => {
+  const { email } = req.body || {};
+
+  if (!email || typeof email !== 'string' || !EMAIL_REGEX.test(email.trim())) {
+    return res.status(400).json({
+      success: false,
+      error: 'ValidationError',
+      message: 'Please provide a valid email address',
+    });
+  }
+
+  req.body.email = email.trim().toLowerCase();
+  next();
+};
+
+/**
+ * Validate reset-password payload (single-use token + strong password).
+ */
+export const validateResetPassword = (req, res, next) => {
+  const { token, password } = req.body || {};
+  const errors = [];
+
+  if (!token || typeof token !== 'string' || token.trim().length < 32) {
+    errors.push('A valid password reset token is required');
+  }
+
+  if (!password || typeof password !== 'string' || password.length < 8) {
+    errors.push('Password must be at least 8 characters long');
+  }
+
+  if (errors.length > 0) {
+    return res.status(400).json({
+      success: false,
+      error: 'ValidationError',
+      message: errors.join(', '),
+      errors,
+    });
+  }
+
+  req.body.token = token.trim();
+  next();
+};
+
+/**
+ * Validate public Contact Us enquiry submission.
+ */
+export const validateContactEnquiry = (req, res, next) => {
+  const { name, email, phone, subject, message } = req.body || {};
+  const errors = [];
+
+  if (!name || typeof name !== 'string' || name.trim().length < 2) {
+    errors.push('Full name must be at least 2 characters');
+  }
+
+  if (!email || typeof email !== 'string' || !EMAIL_REGEX.test(email.trim())) {
+    errors.push('Please provide a valid email address');
+  }
+
+  const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
+  if (!cleanPhone || !/^[+\d][\d\s-]{7,15}$/.test(cleanPhone)) {
+    errors.push('Please provide a valid phone number (8-15 digits)');
+  }
+
+  if (!subject || typeof subject !== 'string' || subject.trim().length < 2) {
+    errors.push('Please select or provide a subject');
+  }
+
+  if (!message || typeof message !== 'string' || message.trim().length < 15) {
+    errors.push('Message must be at least 15 characters long');
+  }
+
+  if (errors.length > 0) {
+    return res.status(400).json({
+      success: false,
+      error: 'ValidationError',
+      message: errors.join(', '),
+      errors,
+    });
+  }
+
+  req.body.name = name.trim();
+  req.body.email = email.trim().toLowerCase();
+  req.body.phone = cleanPhone;
+  req.body.subject = subject.trim();
+  req.body.message = message.trim();
+  next();
+};

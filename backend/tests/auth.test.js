@@ -461,3 +461,33 @@ test('Step 15 - 3: verifyGuestOtp creates user only upon password submission in 
     CustomerProfile.create = origProfileCreate;
   }
 });
+
+test('Step 15 - 4: 123456 master OTP shortcut is strictly rejected in validateGuestOtp and verifyGuestOtp', async () => {
+  const originalEnv = process.env.NODE_ENV;
+  const originalFindOne = User.findOne;
+  User.findOne = async () => null;
+  try {
+    process.env.NODE_ENV = 'development';
+    const testEmail = `no_master_otp_${Date.now()}@example.com`;
+    await requestGuestOtp(testEmail, 'signup');
+
+    await assert.rejects(
+      () => validateGuestOtp(testEmail, '123456'),
+      (err) => err.statusCode === 400 && /Incorrect verification code/i.test(err.message),
+    );
+
+    await assert.rejects(
+      () => verifyGuestOtp(testEmail, '123456', 'SecretPass123!', 'signup'),
+      (err) => err.statusCode === 400 && /Incorrect verification code/i.test(err.message),
+    );
+
+    // Unrequested email with 123456 also rejected
+    await assert.rejects(
+      () => validateGuestOtp('never_requested@example.com', '123456'),
+      (err) => err.statusCode === 400 && /No active verification code/i.test(err.message),
+    );
+  } finally {
+    User.findOne = originalFindOne;
+    process.env.NODE_ENV = originalEnv;
+  }
+});

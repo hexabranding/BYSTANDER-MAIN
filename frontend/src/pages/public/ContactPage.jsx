@@ -16,8 +16,8 @@ import {
   Siren,
 } from 'lucide-react'
 import { useDocumentTitle } from '@/hooks/useUi'
+import { contactService } from '@/services'
 import { cn } from '@/utils/cn'
-import { uid } from '@/utils/format'
 import { reveal } from '@/utils/motion'
 import { FAQS } from '@/data/content'
 import { Button } from '@/components/common/Button'
@@ -95,15 +95,24 @@ export function ContactPage() {
     register,
     handleSubmit,
     reset,
-    formState: { errors },
+    formState: { errors, isSubmitting },
   } = useForm({
     defaultValues: { name: '', email: '', phone: '', subject: SUBJECTS[0], message: '' },
   })
 
-  const onSubmit = (data) => {
-    setSent({ ...data, ref: uid('ENQ') })
+  const onSubmit = async (data) => {
+    const res = await contactService.submitEnquiry(data)
+    if (!res?.ok) {
+      toast.error(res?.message || 'Could not send your enquiry. Please try again.')
+      return
+    }
+    const saved = res.enquiry || {}
+    setSent({
+      ...data,
+      ref: saved.referenceNumber || saved.id || 'ENQ-RECEIVED',
+    })
     reset()
-    toast.success('Enquiry sent — a care advisor will get back to you within one working day.')
+    toast.success(res.message || 'Enquiry sent — a care advisor will get back to you within one working day.')
   }
 
   return (
@@ -267,7 +276,7 @@ export function ContactPage() {
                     </FormField>
 
                     <div className="mt-5 flex flex-wrap items-center gap-3">
-                      <Button type="submit" icon={Send}>
+                      <Button type="submit" icon={Send} loading={isSubmitting}>
                         Send enquiry
                       </Button>
                       <p className="text-xs text-muted">

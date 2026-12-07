@@ -1,10 +1,10 @@
 import mongoose from 'mongoose';
 import crypto from 'crypto';
-import { User, CustomerProfile, CaregiverProfile, Document, Service, Blacklist, Ambulance, OtpToken } from '../models/index.js';
+import { User, CustomerProfile, CaregiverProfile, Document, Service, Blacklist, Ambulance, OtpToken, PasswordResetToken } from '../models/index.js';
 import { getPlatformPricingSettings } from './pricingService.js';
 import { hashPassword, comparePassword, generateToken, sanitizeUser, formatAccountStatusMessage } from '../utils/auth.js';
 import { generateNumericOtp } from '../utils/otpUtils.js';
-import { sendOtpEmail } from './emailService.js';
+import { sendOtpEmail, sendPasswordResetEmail } from './emailService.js';
 
 /**
  * Register a new Customer.
@@ -532,7 +532,7 @@ export const requestGuestOtp = async (email, mode = 'any') => {
     isSandboxFallback,
     message,
     emailSent: emailDelivery.success,
-    devOtp: process.env.NODE_ENV !== 'production' ? otp : undefined,
+    devOtp: process.env.NODE_ENV === 'test' ? otp : undefined,
   };
 };
 
@@ -570,13 +570,7 @@ export const validateGuestOtp = async (email, otp) => {
     }
   }
 
-  const isDevMasterOtp = process.env.NODE_ENV !== 'production' && cleanOtp === '123456';
-
-  console.log(
-    `[Guest OTP Verification] Attempt for ${cleanEmail}: entered "${cleanOtp}", active OTP in memory: "${record?.otp || 'none'}"`
-  );
-
-  if (!record && !isDevMasterOtp) {
+  if (!record) {
     console.warn(`[Guest OTP Verification] No active OTP found in cache or DB for ${cleanEmail}.`);
     const err = new Error(
       'No active verification code found for this email, or the code has expired. Please request a new code.'
@@ -586,45 +580,43 @@ export const validateGuestOtp = async (email, otp) => {
     throw err;
   }
 
-  if (record) {
-    if (Date.now() > record.expiresAt) {
-      GUEST_OTP_CACHE.delete(cleanEmail);
-      if (mongoose.connection?.readyState === 1) {
-        await OtpToken.deleteOne({ email: cleanEmail }).catch(() => {});
-      }
-      const err = new Error('Verification code has expired. Please request a new code.');
-      err.statusCode = 400;
-      err.name = 'ValidationError';
-      throw err;
-    }
-
-    if (record.attempts >= 5) {
-      GUEST_OTP_CACHE.delete(cleanEmail);
-      if (mongoose.connection?.readyState === 1) {
-        await OtpToken.deleteOne({ email: cleanEmail }).catch(() => {});
-      }
-      const err = new Error('Too many failed verification attempts. Please request a new code.');
-      err.statusCode = 429;
-      err.name = 'RateLimitError';
-      throw err;
-    }
-
-    if (record.otp !== cleanOtp && !isDevMasterOtp) {
-      record.attempts += 1;
-      if (mongoose.connection?.readyState === 1) {
-        await OtpToken.updateOne({ email: cleanEmail }, { $inc: { attempts: 1 } }).catch(() => {});
-      }
-      const err = new Error('Incorrect verification code. Please check your email and try again.');
-      err.statusCode = 400;
-      err.name = 'ValidationError';
-      throw err;
-    }
-
-    // Mark as verified in cache and DB so subsequent steps confirm verification
-    record.verified = true;
+  if (Date.now() > record.expiresAt) {
+    GUEST_OTP_CACHE.delete(cleanEmail);
     if (mongoose.connection?.readyState === 1) {
-      await OtpToken.updateOne({ email: cleanEmail }, { verified: true }).catch(() => {});
+      await OtpToken.deleteOne({ email: cleanEmail }).catch(() => {});
     }
+    const err = new Error('Verification code has expired. Please request a new code.');
+    err.statusCode = 400;
+    err.name = 'ValidationError';
+    throw err;
+  }
+
+  if (record.attempts >= 5) {
+    GUEST_OTP_CACHE.delete(cleanEmail);
+    if (mongoose.connection?.readyState === 1) {
+      await OtpToken.deleteOne({ email: cleanEmail }).catch(() => {});
+    }
+    const err = new Error('Too many failed verification attempts. Please request a new code.');
+    err.statusCode = 429;
+    err.name = 'RateLimitError';
+    throw err;
+  }
+
+  if (record.otp !== cleanOtp) {
+    record.attempts += 1;
+    if (mongoose.connection?.readyState === 1) {
+      await OtpToken.updateOne({ email: cleanEmail }, { $inc: { attempts: 1 } }).catch(() => {});
+    }
+    const err = new Error('Incorrect verification code. Please check your email and try again.');
+    err.statusCode = 400;
+    err.name = 'ValidationError';
+    throw err;
+  }
+
+  // Mark as verified in cache and DB so subsequent steps confirm verification
+  record.verified = true;
+  if (mongoose.connection?.readyState === 1) {
+    await OtpToken.updateOne({ email: cleanEmail }, { verified: true }).catch(() => {});
   }
 
   return {
@@ -676,13 +668,7 @@ export const verifyGuestOtp = async (email, otp, password, mode = 'any') => {
     }
   }
 
-  const isDevMasterOtp = process.env.NODE_ENV !== 'production' && cleanOtp === '123456';
-
-  console.log(
-    `[Guest OTP Verification] Attempt for ${cleanEmail}: entered "${cleanOtp}", active OTP: "${record?.otp || 'none'}"`
-  );
-
-  if (!record && !isDevMasterOtp) {
+  if (!record) {
     console.warn(`[Guest OTP Verification] No active OTP found in cache or DB for ${cleanEmail}.`);
     const err = new Error(
       'No active verification code found for this email, or the code has expired. Please request a new code.'
@@ -692,48 +678,43 @@ export const verifyGuestOtp = async (email, otp, password, mode = 'any') => {
     throw err;
   }
 
-  if (record) {
-    if (Date.now() > record.expiresAt) {
-      GUEST_OTP_CACHE.delete(cleanEmail);
-      if (mongoose.connection?.readyState === 1) {
-        await OtpToken.deleteOne({ email: cleanEmail }).catch(() => {});
-      }
-      const err = new Error('Verification code has expired. Please request a new code.');
-      err.statusCode = 400;
-      err.name = 'ValidationError';
-      throw err;
-    }
-
-    if (record.attempts >= 5) {
-      GUEST_OTP_CACHE.delete(cleanEmail);
-      if (mongoose.connection?.readyState === 1) {
-        await OtpToken.deleteOne({ email: cleanEmail }).catch(() => {});
-      }
-      const err = new Error('Too many failed verification attempts. Please request a new code.');
-      err.statusCode = 429;
-      err.name = 'RateLimitError';
-      throw err;
-    }
-
-    if (!record.verified && record.otp !== cleanOtp && !isDevMasterOtp) {
-      record.attempts += 1;
-      if (mongoose.connection?.readyState === 1) {
-        await OtpToken.updateOne({ email: cleanEmail }, { $inc: { attempts: 1 } }).catch(() => {});
-      }
-      console.warn(
-        `[Guest OTP Verification] Incorrect OTP for ${cleanEmail}. Expected: "${record.otp}", Received: "${cleanOtp}"`
-      );
-      const err = new Error('Incorrect verification code. Please check your email and try again.');
-      err.statusCode = 400;
-      err.name = 'ValidationError';
-      throw err;
-    }
-
-    // Clean up OTP on success
+  if (Date.now() > record.expiresAt) {
     GUEST_OTP_CACHE.delete(cleanEmail);
     if (mongoose.connection?.readyState === 1) {
       await OtpToken.deleteOne({ email: cleanEmail }).catch(() => {});
     }
+    const err = new Error('Verification code has expired. Please request a new code.');
+    err.statusCode = 400;
+    err.name = 'ValidationError';
+    throw err;
+  }
+
+  if (record.attempts >= 5) {
+    GUEST_OTP_CACHE.delete(cleanEmail);
+    if (mongoose.connection?.readyState === 1) {
+      await OtpToken.deleteOne({ email: cleanEmail }).catch(() => {});
+    }
+    const err = new Error('Too many failed verification attempts. Please request a new code.');
+    err.statusCode = 429;
+    err.name = 'RateLimitError';
+    throw err;
+  }
+
+  if (record.otp !== cleanOtp) {
+    record.attempts += 1;
+    if (mongoose.connection?.readyState === 1) {
+      await OtpToken.updateOne({ email: cleanEmail }, { $inc: { attempts: 1 } }).catch(() => {});
+    }
+    const err = new Error('Incorrect verification code. Please check your email and try again.');
+    err.statusCode = 400;
+    err.name = 'ValidationError';
+    throw err;
+  }
+
+  // Clean up OTP on success
+  GUEST_OTP_CACHE.delete(cleanEmail);
+  if (mongoose.connection?.readyState === 1) {
+    await OtpToken.deleteOne({ email: cleanEmail }).catch(() => {});
   }
 
   let user = await User.findOne({ email: cleanEmail });
@@ -845,4 +826,125 @@ export const setPassword = async (userId, newPassword) => {
     throw err;
   }
   return { message: 'Password updated successfully' };
+};
+
+const RESET_TOKEN_EXPIRY_MS = 15 * 60 * 1000;
+
+/**
+ * Generates a single-use cryptographic password reset token and emails the reset link.
+ * Returns a generic success message when the email is unregistered to avoid account enumeration.
+ */
+export const requestPasswordReset = async (email) => {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) {
+    const err = new Error('Please provide a valid email address');
+    err.statusCode = 400;
+    err.name = 'ValidationError';
+    throw err;
+  }
+
+  const user = await User.findOne({ email: cleanEmail });
+  if (!user || user.status === 'blocked' || user.status === 'suspended') {
+    return {
+      message: 'If an account exists with this email, a password reset link has been sent.',
+      emailSent: false,
+    };
+  }
+
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+
+  await PasswordResetToken.deleteMany({ user: user._id, usedAt: null });
+  await PasswordResetToken.create({
+    user: user._id,
+    email: cleanEmail,
+    tokenHash,
+    expiresAt: new Date(Date.now() + RESET_TOKEN_EXPIRY_MS),
+  });
+
+  const clientOrigin = String(process.env.CLIENT_URL || 'http://localhost:5173')
+    .split(',')[0]
+    .trim()
+    .replace(/\/+$/, '');
+  const resetUrl = `${clientOrigin}/reset-password?token=${encodeURIComponent(rawToken)}`;
+
+  const emailResult = await sendPasswordResetEmail({
+    to: user.email,
+    fullName: user.fullName,
+    resetUrl,
+    expiresMinutes: 15,
+  });
+
+  if (!emailResult?.success) {
+    await PasswordResetToken.deleteOne({ tokenHash }).catch(() => {});
+    const err = new Error('Unable to send password reset email right now. Please try again shortly.');
+    err.statusCode = 503;
+    err.name = 'EmailDeliveryError';
+    throw err;
+  }
+
+  return {
+    message: 'If an account exists with this email, a password reset link has been sent.',
+    emailSent: true,
+  };
+};
+
+/**
+ * Validates and consumes a single-use password reset token, then updates the user's password hash.
+ */
+export const resetPasswordWithToken = async (rawToken, newPassword) => {
+  if (!rawToken || typeof rawToken !== 'string' || rawToken.trim().length < 32) {
+    const err = new Error('This password reset link is invalid or has expired. Please request a new one.');
+    err.statusCode = 400;
+    err.name = 'ValidationError';
+    throw err;
+  }
+
+  if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 8) {
+    const err = new Error('Password must be at least 8 characters long.');
+    err.statusCode = 400;
+    err.name = 'ValidationError';
+    throw err;
+  }
+
+  const tokenHash = crypto.createHash('sha256').update(rawToken.trim()).digest('hex');
+  const tokenRecord = await PasswordResetToken.findOneAndUpdate(
+    {
+      tokenHash,
+      usedAt: null,
+      expiresAt: { $gt: new Date() },
+    },
+    { $set: { usedAt: new Date() } },
+    { new: true },
+  );
+
+  if (!tokenRecord) {
+    const err = new Error('This password reset link is invalid or has expired. Please request a new one.');
+    err.statusCode = 400;
+    err.name = 'ValidationError';
+    throw err;
+  }
+
+  const user = await User.findById(tokenRecord.user);
+  if (!user) {
+    const err = new Error('Account no longer exists.');
+    err.statusCode = 404;
+    err.name = 'NotFoundError';
+    throw err;
+  }
+
+  if (user.status === 'blocked' || user.status === 'suspended') {
+    const err = new Error(formatAccountStatusMessage(user));
+    err.statusCode = 403;
+    err.name = 'ForbiddenError';
+    throw err;
+  }
+
+  const passwordHash = await hashPassword(newPassword);
+  await User.findByIdAndUpdate(user._id, { passwordHash }, { new: true });
+  await PasswordResetToken.deleteMany({ user: user._id }).catch(() => {});
+
+  return {
+    message: 'Your password has been reset successfully. You can now sign in with your new password.',
+  };
 };

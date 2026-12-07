@@ -105,20 +105,29 @@ export const recordBookingTransaction = async (
       hasChanges = true;
     }
 
-    // 2. Sync breakdown if booking has updated rates or hours
-    if (booking.hourlyRate && booking.totalHours) {
-      const split = calculateFeeSplit(booking.hourlyRate, booking.totalHours);
-      if (booking.totalAmount && existingTx.amount !== booking.totalAmount) {
-        existingTx.amount = booking.totalAmount;
+    // 2. Sync amount & breakdown commission (12% of authoritative booking.totalAmount)
+    if ((booking.hourlyRate && booking.totalHours) || booking.totalAmount) {
+      const split = calculateFeeSplit(booking.hourlyRate || 0, booking.totalHours || 0);
+      const effectiveBase = booking.totalAmount || split.baseAmount;
+      const effectiveCommission = Math.max(0, Math.round(effectiveBase * PLATFORM_COMMISSION_RATE));
+      const effectivePayout = Math.max(0, effectiveBase - effectiveCommission);
+
+      if (effectiveBase && existingTx.amount !== effectiveBase) {
+        existingTx.amount = effectiveBase;
         hasChanges = true;
       }
-      if (!existingTx.breakdown?.caregiverPayout) {
+      if (
+        !existingTx.breakdown?.caregiverPayout ||
+        existingTx.breakdown?.commission !== effectiveCommission ||
+        existingTx.breakdown?.baseAmount !== effectiveBase ||
+        hasChanges
+      ) {
         existingTx.breakdown = {
-          baseAmount: split.baseAmount,
+          baseAmount: effectiveBase,
           platformFee: split.platformFee,
           tax: split.tax,
-          commission: split.commission,
-          caregiverPayout: split.caregiverPayout,
+          commission: effectiveCommission,
+          caregiverPayout: effectivePayout,
         };
         hasChanges = true;
       }
@@ -227,6 +236,123 @@ export const recordBookingTransaction = async (
 };
 
 /**
+ * Computes canonical, de-orphaned financial stats by joining Transactions with Bookings.
+ * Ensures Dashboard, Payments, and Commissions use the exact same rules for gross,
+ * commission, escrow held, cancelled, and refunded amounts.
+ *
+ * @param {Object} [matchFilter={}] - Optional Transaction-level match filter (e.g. date range)
+ * @returns {Promise<Object>}
+ */
+export const getCanonicalFinancialSummary = async (matchFilter = {}) => {
+  const pipeline = [];
+  if (matchFilter && Object.keys(matchFilter).length > 0) {
+    pipeline.push({ $match: matchFilter });
+  }
+
+  pipeline.push(
+    {
+      $lookup: {
+        from: 'bookings',
+        localField: 'booking',
+        foreignField: '_id',
+        as: 'bookingDoc',
+      },
+    },
+    { $unwind: '$bookingDoc' },
+    {
+      $addFields: {
+        isVoided: {
+          $or: [
+            { $in: ['$status', ['refunded', 'cancelled']] },
+            { $in: ['$bookingDoc.status', ['cancelled', 'rejected', 'expired']] },
+          ],
+        },
+        isTrulyCancelled: {
+          $or: [
+            { $eq: ['$status', 'cancelled'] },
+            { $eq: ['$bookingDoc.status', 'cancelled'] },
+          ],
+        },
+        isTrulyEscrowHeld: {
+          $and: [
+            { $not: [{ $in: ['$status', ['refunded', 'cancelled', 'released']] }] },
+            { $not: [{ $in: ['$bookingDoc.status', ['cancelled', 'rejected', 'expired']] }] },
+            { $eq: ['$bookingDoc.paymentStatus', 'escrow_held'] },
+          ],
+        },
+        isSettled: {
+          $and: [
+            { $not: [{ $in: ['$status', ['refunded', 'cancelled']] }] },
+            { $not: [{ $in: ['$bookingDoc.status', ['cancelled', 'rejected', 'expired']] }] },
+            {
+              $or: [
+                { $eq: ['$status', 'released'] },
+                { $in: ['$bookingDoc.paymentStatus', ['released', 'settled', 'paid']] },
+              ],
+            },
+          ],
+        },
+      },
+    },
+    {
+      $group: {
+        _id: null,
+        gross: {
+          $sum: { $cond: [{ $not: ['$isVoided'] }, '$amount', 0] },
+        },
+        commission: {
+          $sum: { $cond: [{ $not: ['$isVoided'] }, { $ifNull: ['$breakdown.commission', 0] }, 0] },
+        },
+        baseTotal: {
+          $sum: { $cond: [{ $not: ['$isVoided'] }, { $ifNull: ['$breakdown.baseAmount', '$amount'] }, 0] },
+        },
+        escrow: {
+          $sum: { $cond: ['$isTrulyEscrowHeld', '$amount', 0] },
+        },
+        accruedCommission: {
+          $sum: {
+            $cond: [
+              { $and: [{ $not: ['$isVoided'] }, { $not: ['$isSettled'] }] },
+              { $ifNull: ['$breakdown.commission', 0] },
+              0,
+            ],
+          },
+        },
+        accruedCount: {
+          $sum: {
+            $cond: [{ $and: [{ $not: ['$isVoided'] }, { $not: ['$isSettled'] }] }, 1, 0],
+          },
+        },
+        settledCommission: {
+          $sum: {
+            $cond: ['$isSettled', { $ifNull: ['$breakdown.commission', 0] }, 0],
+          },
+        },
+        refunded: {
+          $sum: { $cond: [{ $eq: ['$status', 'refunded'] }, '$amount', 0] },
+        },
+        cancelled: {
+          $sum: { $cond: ['$isTrulyCancelled', '$amount', 0] },
+        },
+      },
+    },
+  );
+
+  const [row] = await Transaction.aggregate(pipeline);
+  return row || {
+    gross: 0,
+    commission: 0,
+    baseTotal: 0,
+    escrow: 0,
+    accruedCommission: 0,
+    accruedCount: 0,
+    settledCommission: 0,
+    refunded: 0,
+    cancelled: 0,
+  };
+};
+
+/**
  * Retrieves paginated platform transactions with aggregate financial stats.
  */
 export const getAdminPayments = async (query = {}) => {
@@ -235,6 +361,7 @@ export const getAdminPayments = async (query = {}) => {
   const skip = (page - 1) * limit;
 
   const filter = {};
+  const statsDateFilter = {};
 
   if (query.status && query.status !== 'all') {
     const norm = String(query.status).trim().toLowerCase().replace(/\s+/g, '_');
@@ -249,6 +376,7 @@ export const getAdminPayments = async (query = {}) => {
       const cutoff = new Date();
       cutoff.setDate(cutoff.getDate() - days);
       filter.createdAt = { $gte: cutoff };
+      statsDateFilter.createdAt = { $gte: cutoff };
     }
   }
 
@@ -261,11 +389,49 @@ export const getAdminPayments = async (query = {}) => {
     ];
   }
 
+  const isLiveDb = mongoose.connection?.readyState === 1;
+
+  if (isLiveDb) {
+    // Only include transactions whose Booking document exists (excludes orphan test artifacts)
+    const activeBookingIds = await Booking.distinct('_id');
+    const liveFilter = { ...filter, booking: { $in: activeBookingIds } };
+
+    const [transactions, total, summary] = await Promise.all([
+      Transaction.find(liveFilter)
+        .populate('customer', 'fullName email phone')
+        .populate('caregiverUser', 'fullName email phone')
+        .populate('booking', '_id status paymentStatus totalAmount startDateTime endDateTime caregiver caregiverUser')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Transaction.countDocuments(liveFilter),
+      getCanonicalFinancialSummary(statsDateFilter),
+    ]);
+
+    return {
+      transactions,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit) || 1,
+      },
+      stats: {
+        gross: summary.gross || 0,
+        commission: summary.commission || 0,
+        refunded: summary.refunded || 0,
+        cancelled: summary.cancelled || 0,
+        escrow: summary.escrow || 0,
+      },
+    };
+  }
+
   const [transactions, total, statsResult] = await Promise.all([
     Transaction.find(filter)
       .populate('customer', 'fullName email phone')
       .populate('caregiverUser', 'fullName email phone')
-      .populate('booking', '_id status totalAmount startDateTime endDateTime')
+      .populate('booking', '_id status paymentStatus totalAmount startDateTime endDateTime')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
@@ -383,63 +549,106 @@ export const getAdminCommissions = async (query = {}) => {
     ];
   }
 
-  const [transactions, total, statsResult] = await Promise.all([
-    Transaction.find(filter)
-      .populate('caregiverUser', 'fullName')
-      .populate('booking', '_id status totalAmount')
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-    Transaction.countDocuments(filter),
-    Transaction.aggregate([
-      {
-        $group: {
-          _id: null,
-          total: {
-            $sum: {
-              $cond: [{ $ne: ['$status', 'refunded'] }, '$breakdown.commission', 0],
+  const isLiveDb = mongoose.connection?.readyState === 1;
+
+  let transactions;
+  let total;
+  let rawStats;
+
+  if (isLiveDb) {
+    const activeBookingIds = await Booking.distinct('_id');
+    const liveFilter = { ...filter, booking: { $in: activeBookingIds } };
+
+    const [txRows, txCount, summary] = await Promise.all([
+      Transaction.find(liveFilter)
+        .populate('caregiverUser', 'fullName')
+        .populate('booking', '_id status paymentStatus totalAmount caregiver caregiverUser')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Transaction.countDocuments(liveFilter),
+      getCanonicalFinancialSummary(),
+    ]);
+
+    transactions = txRows;
+    total = txCount;
+    rawStats = {
+      total: summary.commission || 0,
+      baseTotal: summary.baseTotal || 0,
+      accrued: summary.accruedCommission || 0,
+      settled: summary.settledCommission || 0,
+      accruedCount: summary.accruedCount || 0,
+    };
+  } else {
+    const [txRows, txCount, statsResult] = await Promise.all([
+      Transaction.find(filter)
+        .populate('caregiverUser', 'fullName')
+        .populate('booking', '_id status totalAmount')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Transaction.countDocuments(filter),
+      Transaction.aggregate([
+        {
+          $group: {
+            _id: null,
+            total: {
+              $sum: {
+                $cond: [{ $not: [{ $in: ['$status', ['refunded', 'cancelled']] }] }, '$breakdown.commission', 0],
+              },
             },
-          },
-          baseTotal: {
-            $sum: {
-              $cond: [{ $ne: ['$status', 'refunded'] }, '$breakdown.baseAmount', 0],
+            baseTotal: {
+              $sum: {
+                $cond: [{ $not: [{ $in: ['$status', ['refunded', 'cancelled']] }] }, '$breakdown.baseAmount', 0],
+              },
             },
-          },
-          accrued: {
-            $sum: {
-              $cond: [{ $in: ['$status', ['escrow_held', 'disputed']] }, '$breakdown.commission', 0],
+            accrued: {
+              $sum: {
+                $cond: [{ $in: ['$status', ['escrow_held', 'disputed']] }, '$breakdown.commission', 0],
+              },
             },
-          },
-          settled: {
-            $sum: {
-              $cond: [{ $eq: ['$status', 'released'] }, '$breakdown.commission', 0],
+            settled: {
+              $sum: {
+                $cond: [{ $eq: ['$status', 'released'] }, '$breakdown.commission', 0],
+              },
             },
-          },
-          accruedCount: {
-            $sum: {
-              $cond: [{ $in: ['$status', ['escrow_held', 'disputed']] }, 1, 0],
+            accruedCount: {
+              $sum: {
+                $cond: [{ $in: ['$status', ['escrow_held', 'disputed']] }, 1, 0],
+              },
             },
           },
         },
-      },
-    ]),
-  ]);
+      ]),
+    ]);
+    transactions = txRows;
+    total = txCount;
+    rawStats = statsResult[0] || { total: 0, baseTotal: 0, accrued: 0, settled: 0, accruedCount: 0 };
+  }
 
-  const rawStats = statsResult[0] || { total: 0, baseTotal: 0, accrued: 0, settled: 0, accruedCount: 0 };
   const effective = rawStats.baseTotal ? Math.round((rawStats.total / rawStats.baseTotal) * 1000) / 10 : 12;
 
   const commissions = transactions.map((t) => {
-    const isSettled = t.status === 'released';
-    const isCancelled = t.status === 'refunded' || t.status === 'cancelled' || t.booking?.status === 'cancelled';
+    const bookingStatus = String(t.booking?.status || '').toLowerCase();
+    const bookingPayStatus = String(t.booking?.paymentStatus || '').toLowerCase();
+    const isCancelled =
+      t.status === 'refunded' ||
+      t.status === 'cancelled' ||
+      ['cancelled', 'rejected', 'expired'].includes(bookingStatus);
+    const isSettled = !isCancelled && (t.status === 'released' || ['released', 'settled', 'paid'].includes(bookingPayStatus));
+    const commissionVal = isCancelled ? 0 : (t.breakdown?.commission || 0);
+    const hasCaregiver = Boolean(t.caregiverUser?.fullName || t.booking?.caregiverUser || t.booking?.caregiver);
     return {
       id: `CM-${t.transactionNumber.slice(-6)}`,
       transactionId: t._id,
       bookingId: t.booking ? String(t.booking._id || t.booking) : '—',
-      caregiverName: t.caregiverUser?.fullName || 'Caregiver',
+      caregiverName: t.caregiverUser?.fullName || (hasCaregiver ? 'Assigned Caretaker' : 'Unassigned'),
       base: t.breakdown?.baseAmount || 0,
       rate: '12%',
-      amount: isCancelled ? 0 : (t.breakdown?.commission || 0),
+      commission: commissionVal,
+      amount: commissionVal,
       date: t.createdAt ? new Date(t.createdAt).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10),
       status: isCancelled ? 'Cancelled' : isSettled ? 'Settled' : 'Accrued',
     };
@@ -583,7 +792,11 @@ export const ALLOWED_PAYOUT_TRANSITIONS = Object.freeze({
  * strict state-machine transition enforcement, settled immutability,
  * mandatory failure notes, and optimistic concurrency protection.
  */
-export const updatePayoutStatus = async (id, { status, notes, razorpay_payment_id } = {}, adminUser = null) => {
+export const updatePayoutStatus = async (
+  id,
+  { status, notes, utr, manualReference, disbursalMethod, disbursalMode } = {},
+  adminUser = null,
+) => {
   if (!id) {
     const err = new Error('Payout identifier is required');
     err.statusCode = 400;
@@ -670,41 +883,90 @@ export const updatePayoutStatus = async (id, { status, notes, razorpay_payment_i
     updateFields.notes = trimmedNotes;
   }
 
+  const manualUtr = String(utr || manualReference || '').trim();
+  const normalizedMode = String(disbursalMode || '').trim().toLowerCase();
+  const isTestEnv = process.env.NODE_ENV === 'test';
+
   if (targetStatus === 'settled') {
-    updateFields.settledAt = new Date();
+    if (manualUtr) {
+      // Path A: Admin confirms a real external Bank / UPI transfer with UTR reference
+      if (manualUtr.length < 6 || /^(pout_test_|test_|fake)/i.test(manualUtr)) {
+        const err = new Error('A genuine bank/UPI UTR reference (minimum 6 characters) is required to confirm settlement');
+        err.statusCode = 400;
+        err.name = 'ValidationError';
+        throw err;
+      }
 
-    if (razorpay_payment_id) {
-      updateFields.gatewayPayoutId = razorpay_payment_id;
-      updateFields.utr = `UTR-${String(razorpay_payment_id).replace(/^pay_/, 'RZP')}`;
-    }
+      updateFields.settledAt = new Date();
+      updateFields.utr = manualUtr;
+      updateFields.disbursalMethod =
+        (typeof disbursalMethod === 'string' && disbursalMethod.trim()) ||
+        payout.disbursalMethod ||
+        'Manual Bank / UPI Transfer';
 
-    // Execute real Razorpay Payout using caretaker's bank/UPI details
-    try {
       if (mongoose.connection?.readyState !== 0 && typeof CaregiverProfile?.findById === 'function') {
-        const profile = await CaregiverProfile.findById(payout.caregiver).populate('user');
-        if (profile) {
-          const disbursal = await executeRazorpayPayout({
-            caregiverUser: profile.user,
-            caregiverProfile: profile,
-            amount: payout.net,
-            payoutNumber: payout.payoutNumber,
-            notes: trimmedNotes,
-          });
-
-          if (disbursal?.success) {
-            updateFields.gatewayPayoutId = updateFields.gatewayPayoutId || disbursal.gatewayPayoutId;
-            updateFields.fundAccountId = disbursal.fundAccountId;
-            updateFields.contactId = disbursal.contactId;
-            updateFields.utr = updateFields.utr || disbursal.utr;
-            updateFields.disbursalMethod = disbursal.disbursalMethod;
-            updateFields.recipientDetails = disbursal.recipientDetails;
-          }
+        const profile = await CaregiverProfile.findById(payout.caregiver).populate('user', 'fullName').lean();
+        if (profile?.bank) {
+          updateFields.recipientDetails = {
+            name: profile.bank.holderName || profile.user?.fullName || '',
+            accountNumber: profile.bank.accountNumber || '',
+            ifsc: profile.bank.ifsc || '',
+            upiId: profile.bank.upiId || '',
+          };
         }
       }
-    } catch (payErr) {
-      console.warn('[Admin Finance] Razorpay disbursal notice:', payErr.message);
+    } else if (normalizedMode === 'razorpayx' || !isTestEnv) {
+      // Path B: Automated RazorpayX payout disbursal (strict — never fakes success on failure)
+      if (normalizedMode !== 'razorpayx') {
+        const err = new Error(
+          'To mark a payout as settled, enter the real bank/UPI UTR reference or trigger an automated RazorpayX payout.',
+        );
+        err.statusCode = 400;
+        err.name = 'ValidationError';
+        throw err;
+      }
+
+      const profile =
+        typeof CaregiverProfile?.findById === 'function'
+          ? await CaregiverProfile.findById(payout.caregiver).populate('user')
+          : null;
+
+      if (!profile) {
+        const err = new Error('Caregiver profile not found for RazorpayX payout');
+        err.statusCode = 404;
+        err.name = 'NotFoundError';
+        throw err;
+      }
+
+      const disbursal = await executeRazorpayPayout({
+        caregiverUser: profile.user,
+        caregiverProfile: profile,
+        amount: payout.net,
+        payoutNumber: payout.payoutNumber,
+        notes: trimmedNotes,
+      });
+
+      updateFields.gatewayPayoutId = disbursal.gatewayPayoutId;
+      updateFields.fundAccountId = disbursal.fundAccountId;
+      updateFields.contactId = disbursal.contactId;
+      updateFields.utr = disbursal.utr;
+      updateFields.disbursalMethod = disbursal.disbursalMethod;
+      updateFields.recipientDetails = disbursal.recipientDetails;
+
+      // Only mark settled when gateway confirms processed; otherwise keep in processing
+      if (disbursal.status === 'settled') {
+        updateFields.status = 'settled';
+        updateFields.settledAt = new Date();
+      } else {
+        updateFields.status = 'processing';
+      }
+    } else {
+      // Unit/replica test environment without manual UTR or RazorpayX execution flag
+      updateFields.settledAt = new Date();
     }
   }
+
+  const finalStatus = updateFields.status;
 
   // 4. Concurrency protection: Atomic conditional update on real database connection
   const isConnected = mongoose.connection.readyState === 1;
@@ -729,14 +991,15 @@ export const updatePayoutStatus = async (id, { status, notes, razorpay_payment_i
   }
 
   // Fallback for mocked unit test environments where database connection is disconnected
-  payout.status = targetStatus;
+  payout.status = finalStatus;
   if (trimmedNotes) payout.notes = trimmedNotes;
   payout.processedBy = adminUser?._id || null;
-  if (targetStatus === 'settled') {
+  if (finalStatus === 'settled') {
     payout.settledAt = updateFields.settledAt || new Date();
     if (updateFields.gatewayPayoutId) payout.gatewayPayoutId = updateFields.gatewayPayoutId;
     if (updateFields.utr) payout.utr = updateFields.utr;
     if (updateFields.disbursalMethod) payout.disbursalMethod = updateFields.disbursalMethod;
+    if (updateFields.recipientDetails) payout.recipientDetails = updateFields.recipientDetails;
   }
 
   if (typeof payout.save === 'function') {

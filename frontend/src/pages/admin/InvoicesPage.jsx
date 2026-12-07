@@ -46,7 +46,7 @@ function InvoiceSheet({ booking, caregiverName, customer }) {
   const { subtotal, platformFee, tax, total } = invoiceTotals(booking)
   const patient = booking.patientDetails || booking.patient || {}
   const cust = customer || booking.customer || {}
-  const cgName = caregiverName || booking.caregiverName || booking.caregiverUser?.fullName || 'Caregiver'
+  const cgName = caregiverName || booking.caregiverName || booking.caregiverUser?.fullName || 'Unassigned'
 
   const details = [
     { label: 'Service', value: booking.service || booking.serviceName },
@@ -187,7 +187,7 @@ function buildInvoiceText(b, caregiverName, customer) {
   const customerEmail = cust.email || b.customer?.email || '—'
   const customerPhone = cust.phone || b.customer?.phone || '—'
   const customerAddress = cust.address || b.address || '—'
-  const cgName = caregiverName || b.caregiverName || b.caregiverUser?.fullName || 'Caregiver'
+  const cgName = caregiverName || b.caregiverName || b.caregiverUser?.fullName || 'Unassigned'
 
   const pad = (label, value) => `${label.padEnd(22, '.')}${value}`
   return [
@@ -246,7 +246,7 @@ export function InvoicesPage() {
     let mounted = true
     setIsLoading(true)
     bookingService
-      .getBookings({ limit: 50 })
+      .getBookings({ limit: 100 })
       .then((res) => {
         if (!mounted) return
         if (Array.isArray(res?.bookings)) {
@@ -275,25 +275,22 @@ export function InvoicesPage() {
   }, [invoices])
 
   const stats = useMemo(() => {
-    const sum = (fn) => invoices.filter(fn).reduce((s, b) => s + (b.total || b.totalAmount || 0), 0)
+    const isCancelledBooking = (b) =>
+      b.status === 'Cancelled' || b.paymentStatus === 'Cancelled' || b.paymentStatus === 'Refunded'
+    const isVoidBooking = (b) =>
+      isCancelledBooking(b) || ['Expired', 'Rejected'].includes(b.status) || ['Expired', 'Rejected'].includes(b.paymentStatus)
+    const active = invoices.filter((b) => !isVoidBooking(b))
+    const cancelledList = invoices.filter(isCancelledBooking)
+    const outstandingList = active.filter((b) => b.paymentStatus !== 'Paid')
+    const sumList = (list) => list.reduce((s, b) => s + (b.total || b.totalAmount || 0), 0)
     return {
-      total: invoices.reduce((s, b) => s + (b.total || b.totalAmount || 0), 0),
-      paid: sum((b) => b.paymentStatus === 'Paid'),
-      cancelled: sum((b) => b.paymentStatus === 'Cancelled' || b.status === 'Cancelled' || b.paymentStatus === 'Refunded'),
-      outstanding: sum(
-        (b) =>
-          b.paymentStatus !== 'Paid' &&
-          b.paymentStatus !== 'Cancelled' &&
-          b.paymentStatus !== 'Refunded' &&
-          b.status !== 'Cancelled',
-      ),
-      outstandingCount: invoices.filter(
-        (b) =>
-          b.paymentStatus !== 'Paid' &&
-          b.paymentStatus !== 'Cancelled' &&
-          b.paymentStatus !== 'Refunded' &&
-          b.status !== 'Cancelled',
-      ).length,
+      total: sumList(active),
+      activeCount: active.length,
+      paid: sumList(active.filter((b) => b.paymentStatus === 'Paid')),
+      cancelled: sumList(cancelledList),
+      cancelledCount: cancelledList.length,
+      outstanding: sumList(outstandingList),
+      outstandingCount: outstandingList.length,
     }
   }, [invoices])
 
@@ -400,7 +397,7 @@ export function InvoicesPage() {
         subtitle="All invoiced bookings across the platform — view, print or download any copy."
         meta={
           <>
-            <Chip>{`${invoices.length} ${invoices.length === 1 ? 'invoice' : 'invoices'}`}</Chip>
+            <Chip>{`${stats.activeCount} active ${stats.activeCount === 1 ? 'invoice' : 'invoices'}`}</Chip>
             <Chip>{`${formatCurrency(stats.total)} invoiced`}</Chip>
           </>
         }
@@ -412,7 +409,7 @@ export function InvoicesPage() {
           value={formatCurrency(stats.total)}
           icon={IndianRupee}
           tone="primary"
-          hint={`${invoices.length} ${invoices.length === 1 ? 'invoice' : 'invoices'} generated`}
+          hint={`${stats.activeCount} active ${stats.activeCount === 1 ? 'invoice' : 'invoices'} (excl. cancelled/expired)`}
           delay={0}
         />
         <StatCard
@@ -428,7 +425,7 @@ export function InvoicesPage() {
           value={formatCurrency(stats.cancelled)}
           icon={XCircle}
           tone="danger"
-          hint="Orders cancelled"
+          hint={`${stats.cancelledCount} cancelled ${stats.cancelledCount === 1 ? 'booking' : 'bookings'}`}
           delay={0.1}
         />
         <StatCard

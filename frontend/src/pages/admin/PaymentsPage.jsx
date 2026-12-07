@@ -31,6 +31,7 @@ import { adminService } from '@/services/adminService'
 import { bookingService } from '@/services'
 
 const RANGES = [
+  { id: 'all', label: 'All time' },
   { id: '7', label: 'Last 7 days' },
   { id: '30', label: 'Last 30 days' },
   { id: '90', label: 'Last 90 days' },
@@ -58,7 +59,7 @@ function splitFor(tx) {
 export function PaymentsPage() {
   useDocumentTitle('Payments')
 
-  const [range, setRange] = useState('30')
+  const [range, setRange] = useState('all')
   const [status, setStatus] = useState('All')
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState(null)
@@ -101,23 +102,25 @@ export function PaymentsPage() {
         setRangeTransactions(txList)
         if (statsObj) setLiveStats(statsObj)
 
-        const paidBookingIds = new Set(
+        const existingTxBookingIds = new Set(
           txList
-            .filter((t) => t.status === 'Escrow Held' || t.status === 'Released' || t.status === 'Paid')
-            .map((t) => String(t.rawBookingId || t.bookingId || '')),
+            .flatMap((t) => [t.rawBookingId, t.bookingId])
+            .filter(Boolean)
+            .map((idVal) => String(idVal)),
         )
         const allBookingsList =
           bookingsRes.status === 'fulfilled' ? bookingsRes.value?.bookings || [] : []
 
-        const cutoffMs = Date.now() - Number(range || 30) * 86400000
+        const cutoffMs = range === 'all' ? 0 : Date.now() - Number(range || 30) * 86400000
         const pendingRows = allBookingsList
           .filter((b) => {
             if (['Cancelled', 'Rejected', 'Expired'].includes(b.status)) return false
-            if (['Paid', 'Settled', 'Released', 'Escrow Held', 'Refunded', 'Cancelled'].includes(b.paymentStatus)) {
+            if (['Paid', 'Settled', 'Released', 'Escrow Held', 'Refunded', 'Cancelled', 'Expired', 'Rejected'].includes(b.paymentStatus)) {
               return false
             }
             const shortRef = b.shortId || formatShortId(b.id)
-            if (paidBookingIds.has(String(b.id)) || paidBookingIds.has(shortRef)) return false
+            if (existingTxBookingIds.has(String(b.id)) || existingTxBookingIds.has(shortRef)) return false
+            if (range === 'all') return true
             const createdMs = new Date(b.createdAt || b.date || Date.now()).getTime()
             return Number.isNaN(createdMs) || createdMs >= cutoffMs
           })
@@ -155,12 +158,12 @@ export function PaymentsPage() {
   const tabCounts = useMemo(() => {
     return {
       'All': combinedRecords.length,
-      'Payment Pending': unpaidBookingRows.length,
+      'Payment Pending': combinedRecords.filter((t) => t.status === 'Payment Pending').length,
       'Escrow Held': rangeTransactions.filter((t) => t.status === 'Escrow Held').length,
       'Released': rangeTransactions.filter((t) => t.status === 'Released').length,
       'Cancelled': rangeTransactions.filter((t) => t.status === 'Cancelled').length,
     }
-  }, [combinedRecords, unpaidBookingRows, rangeTransactions])
+  }, [combinedRecords, rangeTransactions])
 
   const displayedTransactions = useMemo(() => {
     let list = combinedRecords
@@ -178,8 +181,11 @@ export function PaymentsPage() {
   }, [combinedRecords, status, debouncedSearch])
 
   const pendingAmount = useMemo(
-    () => unpaidBookingRows.reduce((s, r) => s + (r.amount || 0), 0),
-    [unpaidBookingRows],
+    () =>
+      combinedRecords
+        .filter((r) => r.status === 'Payment Pending')
+        .reduce((s, r) => s + (r.amount || 0), 0),
+    [combinedRecords],
   )
 
   const displayedStats = useMemo(() => {

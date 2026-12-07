@@ -450,10 +450,13 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
 
   try {
+    if (!process.env.ADMIN_PASSWORD || !process.env.DEMO_USER_PASSWORD) {
+      throw new Error('ADMIN_PASSWORD and DEMO_USER_PASSWORD env vars are required to run full seed.');
+    }
     const res = await seedFullTestData({
       allowSeed: 'true',
-      adminPassword: process.env.ADMIN_PASSWORD || 'bystander123',
-      demoUserPassword: process.env.DEMO_USER_PASSWORD || 'bystander123',
+      adminPassword: process.env.ADMIN_PASSWORD,
+      demoUserPassword: process.env.DEMO_USER_PASSWORD,
     });
     console.log('[Full Seed Done]', res);
   } catch (err) {

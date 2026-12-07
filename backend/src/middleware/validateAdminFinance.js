@@ -203,7 +203,7 @@ export const validatePayoutIdParam = (req, res, next) => {
  * Middleware: Validate updating payout status.
  */
 export const validateUpdatePayoutStatus = (req, res, next) => {
-  const { status, notes, razorpay_payment_id } = req.body || {};
+  const { status, notes, utr, manualReference, disbursalMethod, disbursalMode } = req.body || {};
 
   if (!status || typeof status !== 'string') {
     return res.status(400).json({
@@ -226,8 +226,17 @@ export const validateUpdatePayoutStatus = (req, res, next) => {
     req.body.notes = notes.trim().slice(0, 500);
   }
 
-  if (razorpay_payment_id !== undefined && typeof razorpay_payment_id === 'string') {
-    req.body.razorpay_payment_id = razorpay_payment_id.trim();
+  const rawUtr = typeof utr === 'string' ? utr : typeof manualReference === 'string' ? manualReference : '';
+  if (rawUtr) {
+    req.body.utr = rawUtr.trim().slice(0, 100);
+  }
+
+  if (disbursalMethod !== undefined && typeof disbursalMethod === 'string') {
+    req.body.disbursalMethod = disbursalMethod.trim().slice(0, 120);
+  }
+
+  if (disbursalMode !== undefined && typeof disbursalMode === 'string') {
+    req.body.disbursalMode = disbursalMode.trim().toLowerCase();
   }
 
   if (norm === 'failed') {

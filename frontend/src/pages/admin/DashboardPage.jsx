@@ -164,6 +164,7 @@ export function DashboardPage() {
       revenue: s?.revenue ?? 0,
       avgValue: s?.avgValue ?? 0,
       completionRate: s?.completionRate ?? 100,
+      ambulances: s?.ambulances ?? 0,
     }
   }, [liveMetrics])
 
@@ -344,7 +345,7 @@ export function DashboardPage() {
             },
             {
               label: 'Ambulances',
-              value: '6',
+              value: formatNumber(stats.ambulances),
               note: 'Verified in emergency network',
             },
           ].map((metric, i) => (

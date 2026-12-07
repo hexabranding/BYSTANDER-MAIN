@@ -116,7 +116,10 @@ export async function seedAmbulances() {
     await mongoose.connect(MONGODB_URI);
   }
 
-  const defaultPassword = 'bystander123';
+  const defaultPassword = process.env.DEMO_USER_PASSWORD;
+  if (!defaultPassword || defaultPassword.length < 8) {
+    throw new Error('DEMO_USER_PASSWORD env var (min 8 chars) is required to seed ambulance accounts.');
+  }
   const salt = await bcrypt.genSalt(10);
   const passwordHash = await bcrypt.hash(defaultPassword, salt);
 

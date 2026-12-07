@@ -51,3 +51,20 @@ export const messageLimiter = rateLimit({
   },
 });
 
+/**
+ * Contact enquiry rate limiter to prevent automated contact form spam.
+ * Automatically bypassed during automated test suites (NODE_ENV=test).
+ */
+export const contactLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 5, // Limit each IP to 5 enquiries per 15 minutes
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === 'test',
+  message: {
+    success: false,
+    error: 'TooManyRequests',
+    message: 'Too many enquiries submitted from this IP. Please try again later.',
+  },
+});
+

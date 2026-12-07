@@ -12,7 +12,7 @@ import { SearchBar } from '@/components/common/SearchBar'
 import { Avatar } from '@/components/common/Avatar'
 import { Button } from '@/components/common/Button'
 import { Chip } from '@/components/common/Tabs'
-import { EmptyState } from '@/components/common/States'
+import { EmptyState, ErrorState } from '@/components/common/States'
 import { ConfirmationDialog } from '@/components/common/ConfirmationDialog'
 import { Input } from '@/components/forms/FormField'
 import {
@@ -43,6 +43,8 @@ export function MessagesPage() {
   const [sending, setSending] = useState(false)
   const [mobilePane, setMobilePane] = useState(() => (searchParams.get('thread') ? 'chat' : 'list'))
   const [apiThreads, setApiThreads] = useState([])
+  const [loadingThreads, setLoadingThreads] = useState(true)
+  const [threadsError, setThreadsError] = useState(null)
   const [threadMessages, setThreadMessages] = useState({})
   const [unreadMap, setUnreadMap] = useState({})
   const [partnerTyping, setPartnerTyping] = useState(false)
@@ -89,7 +91,12 @@ export function MessagesPage() {
 
   // 1. Fetch real bookings and unread counts for customer
   const loadCustomerThreads = useCallback(async () => {
-    if (!user) return
+    if (!user) {
+      setLoadingThreads(false)
+      return
+    }
+    setLoadingThreads(true)
+    setThreadsError(null)
     try {
       const [bookingsRes, unreadRes] = await Promise.all([
         bookingService.getBookings({ limit: 50 }),
@@ -154,8 +161,11 @@ export function MessagesPage() {
       })
 
       setApiThreads(realThreads)
-    } catch {
+    } catch (err) {
+      setThreadsError(err?.message || 'Unable to load conversations.')
       setApiThreads([])
+    } finally {
+      setLoadingThreads(false)
     }
   }, [user])
 
@@ -506,7 +516,23 @@ export function MessagesPage() {
             <SearchBar value={search} onChange={setSearch} placeholder="Search conversations…" size="sm" />
           </div>
 
-          {filtered.length ? (
+          {loadingThreads && !filtered.length ? (
+            <div className="space-y-3 p-4">
+              {[1, 2, 3].map((n) => (
+                <div key={n} className="animate-pulse space-y-2 rounded-xl border border-line p-3">
+                  <div className="h-4 w-2/3 rounded bg-slate-200" />
+                  <div className="h-3 w-1/2 rounded bg-slate-100" />
+                </div>
+              ))}
+            </div>
+          ) : threadsError && !filtered.length ? (
+            <ErrorState
+              title="Could not load conversations"
+              description={threadsError}
+              onRetry={loadCustomerThreads}
+              className="flex-1 py-10"
+            />
+          ) : filtered.length ? (
             <div className="thin-scrollbar flex-1 overflow-y-auto">
               {filtered.map((c) => {
                 const msgs = threadMessages[c.id] || c.messages || []

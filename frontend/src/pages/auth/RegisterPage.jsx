@@ -60,7 +60,6 @@ export function RegisterPage() {
   const navigate = useNavigate()
 
   const handleSelect = (option) => {
-    if (option.id === 'admin') toast.info('Signing in with the seeded admin demo account')
     navigate(option.to)
   }
 

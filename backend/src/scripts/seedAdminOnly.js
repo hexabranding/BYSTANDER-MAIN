@@ -11,12 +11,12 @@ dotenv.config();
  */
 export async function seedAdminOnly(options = {}) {
   const adminEmail = (options.email || process.env.ADMIN_EMAIL || 'admin@bystander.in').trim().toLowerCase();
-  const password = options.password || process.env.ADMIN_PASSWORD || 'bystander123';
+  const password = options.password || process.env.ADMIN_PASSWORD;
   const fullName = options.fullName || 'Operations Administrator';
   const phone = options.phone || '+919811100022';
 
   if (!password || password.length < 8) {
-    throw new Error('Admin password must be at least 8 characters long.');
+    throw new Error('ADMIN_PASSWORD must be provided and at least 8 characters long.');
   }
 
   const existing = await User.findOne({ email: adminEmail });

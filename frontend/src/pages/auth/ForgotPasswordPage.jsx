@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { motion } from 'framer-motion'
 import { toast } from 'sonner'
 import { ArrowLeft, ArrowRight, MailCheck, RefreshCw, Timer } from 'lucide-react'
 import { useDocumentTitle } from '@/hooks/useUi'
+import { authService } from '@/services'
 import { FormField, Input } from '@/components/forms/FormField'
 import { Button } from '@/components/common/Button'
 import { Card, CardBody } from '@/components/common/Card'
@@ -16,7 +17,6 @@ const formatTime = (total) => `${Math.floor(total / 60)}:${String(total % 60).pa
 export function ForgotPasswordPage() {
   useDocumentTitle('Forgot Password')
 
-  const navigate = useNavigate()
   const [sentTo, setSentTo] = useState('')
   const [secondsLeft, setSecondsLeft] = useState(RESEND_SECONDS)
 
@@ -39,10 +39,16 @@ export function ForgotPasswordPage() {
 
   const onSubmit = async ({ email }) => {
     const value = email.trim()
-    await new Promise((resolve) => setTimeout(resolve, 650))
+    const result = await authService.requestPasswordReset(value)
+    if (!result?.ok) {
+      toast.error(result?.message || 'Unable to send reset link. Please try again.')
+      return
+    }
     setSentTo(value)
     setSecondsLeft(RESEND_SECONDS)
-    toast.success(`Reset link sent to ${value}`)
+    toast.success('Check your inbox', {
+      description: `If an account exists for ${value}, a reset link is on its way.`,
+    })
   }
 
   const handleResend = () => {
@@ -72,22 +78,14 @@ export function ForgotPasswordPage() {
               </span>
 
               <div>
-                <h2 className="font-display text-lg font-bold text-ink">Reset link sent to {sentTo}</h2>
+                <h2 className="font-display text-lg font-bold text-ink">Check your email for {sentTo}</h2>
                 <p className="mt-2 text-sm leading-relaxed text-muted">
-                  Open the email and click the link to choose a new password. The link is valid for{' '}
+                  If an account is registered with this email, open the message and click the reset link to choose a new password. The link is valid for{' '}
                   <span className="font-semibold text-ink">15 minutes</span> and can be used only once.
                 </p>
               </div>
 
               <div className="space-y-3 border-t border-line pt-4">
-                <Button
-                  iconRight={ArrowRight}
-                  size="lg"
-                  className="w-full"
-                  onClick={() => navigate('/reset-password', { state: { email: sentTo } })}
-                >
-                  Open reset link
-                </Button>
                 <Button
                   variant="outline"
                   icon={secondsLeft > 0 ? Timer : RefreshCw}
@@ -99,13 +97,9 @@ export function ForgotPasswordPage() {
                   {secondsLeft > 0 ? `Resend in ${formatTime(secondsLeft)}` : 'Resend link'}
                 </Button>
                 <Button to="/login" size="lg" variant="ghost" icon={ArrowLeft} className="w-full">
-                  Back to login
+                  Back to sign in
                 </Button>
               </div>
-
-              <p className="text-xs text-muted">
-                Email delivery is simulated in this frontend demo — use the button above in place of the email.
-              </p>
             </CardBody>
           </Card>
         </motion.div>
@@ -135,8 +129,6 @@ export function ForgotPasswordPage() {
           <Button type="submit" size="lg" className="w-full" loading={isSubmitting} iconRight={ArrowRight}>
             Send reset link
           </Button>
-
-          <p className="text-xs text-muted">Email delivery is simulated in this frontend demo.</p>
         </form>
       )}
 

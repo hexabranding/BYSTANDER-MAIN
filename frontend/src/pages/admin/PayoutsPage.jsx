@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { Banknote, Check, CheckCircle2, Clock, Download, Eye, Hourglass, SearchX, TrendingUp } from 'lucide-react'
+import { Banknote, Check, CheckCircle2, Clock, Download, Eye, Hourglass, SearchX, TrendingUp, AlertTriangle, RotateCcw } from 'lucide-react'
 import { useDebouncedValue, useDocumentTitle } from '@/hooks/useUi'
 import { usePagination } from '@/hooks/usePagination'
 import { downloadText, formatCurrency, formatDate, formatNumber } from '@/utils/format'
@@ -17,9 +17,8 @@ import { StatusBadge } from '@/components/common/StatusBadge'
 import { Modal } from '@/components/common/Modal'
 import { EmptyState, TableSkeleton } from '@/components/common/States'
 import { adminService } from '@/services/adminService'
-import { financeService } from '@/services/financeService'
 
-const STATUS_TABS = ['All', 'Pending', 'Processing', 'Settled']
+const STATUS_TABS = ['All', 'Pending', 'Processing', 'Settled', 'Failed']
 
 const tooltipStyle = {
   borderRadius: 12,
@@ -38,6 +37,9 @@ export function PayoutsPage() {
   const [status, setStatus] = useState('All')
   const [viewingId, setViewingId] = useState(null)
   const [approvingId, setApprovingId] = useState(null)
+  const [settleMode, setSettleMode] = useState('manual') // 'manual' | 'razorpayx' | 'fail'
+  const [utrInput, setUtrInput] = useState('')
+  const [notesInput, setNotesInput] = useState('')
   const debouncedSearch = useDebouncedValue(search)
 
   const [allPayouts, setAllPayouts] = useState([])
@@ -84,6 +86,7 @@ export function PayoutsPage() {
       'Pending': allPayouts.filter((p) => p.status === 'Pending').length,
       'Processing': allPayouts.filter((p) => p.status === 'Processing').length,
       'Settled': allPayouts.filter((p) => p.status === 'Settled').length,
+      'Failed': allPayouts.filter((p) => p.status === 'Failed').length,
     }
   }, [allPayouts])
 
@@ -153,96 +156,99 @@ export function PayoutsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedSearch, status, displayedPayouts.length])
 
-  const handleApprove = async (payout) => {
-    const target = payout || approving
-    if (!target || isSettling) return
-    const targetId = target.dbId || target._id || target.id
-    setApprovingId(target.id)
-    setIsSettling(true)
-    try {
-      await financeService.loadRazorpayScript()
-      let orderRes = null
-      try {
-        orderRes = await adminService.createAdminPayoutOrder(targetId)
-      } catch (orderErr) {
-        console.warn('[Admin Payout] Order generation notice:', orderErr.message)
-      }
+  const openApproveModal = (payout) => {
+    if (!payout) return
+    setViewingId(null)
+    setApprovingId(payout.id)
+    setSettleMode(payout.status === 'Failed' ? 'retry' : 'manual')
+    setUtrInput('')
+    setNotesInput('')
+  }
 
-      if (typeof window !== 'undefined' && window.Razorpay) {
-        const key = orderRes?.keyId || orderRes?.order?.keyId || 'rzp_test_TsnzQKNXN3ucuw'
-        const orderId = orderRes?.order?.id || orderRes?.id
+  const handleSubmitPayoutAction = async (event) => {
+    event?.preventDefault()
+    if (!approving || isSettling) return
 
-        const rzpOptions = {
-          key,
-          amount: orderRes?.order?.amount || Math.round(Number(target.net || 0) * 100),
-          currency: orderRes?.order?.currency || 'INR',
-          name: 'Bystander Healthcare',
-          description: `Payout Disbursal for #${target.id} to ${target.caregiverName}`,
-          theme: { color: '#0F766E' },
-          prefill: {
-            name: target.caregiverName || 'Caretaker',
-            email: 'admin@bystander.care',
-            contact: '9811100022',
-          },
-          notes: {
-            payoutId: target.id,
-            caregiverName: target.caregiverName,
-            upiId: target.recipientDetails?.upiId || '',
-            accountNumber: target.recipientDetails?.accountNumber || '',
-          },
-          handler: async function (response) {
-            try {
-              await adminService.updateAdminPayoutStatus(targetId, {
-                status: 'settled',
-                razorpay_payment_id: response?.razorpay_payment_id,
-                notes: `Disbursed via Razorpay Checkout (${response?.razorpay_payment_id || 'manual'})`,
-              })
-              toast.success(`Payout ${target.id} disbursed via Razorpay`, {
-                description: `${formatCurrency(target.net)} sent to ${target.caregiverName} · Payment ID: ${response?.razorpay_payment_id || 'confirmed'}`,
-              })
-              await fetchPayouts()
-            } catch (err) {
-              toast.error('Failed to update payout settlement', {
-                description: err?.message || 'Error recording settlement',
-              })
-            } finally {
-              setIsSettling(false)
-              setApprovingId(null)
-            }
-          },
-          modal: {
-            ondismiss: function () {
-              setIsSettling(false)
-              setApprovingId(null)
-              toast.info('Razorpay checkout cancelled')
-            },
-          },
-        }
+    const targetId = approving.dbId || approving._id || approving.id
+    const trimmedUtr = utrInput.trim()
+    const trimmedNotes = notesInput.trim()
 
-        if (orderId) {
-          rzpOptions.order_id = orderId
-        }
-
-        const rzp = new window.Razorpay(rzpOptions)
-        rzp.open()
+    if (settleMode === 'manual') {
+      if (trimmedUtr.length < 6) {
+        toast.error('Valid UTR / Reference ID required', {
+          description: 'Enter the real bank IMPS/NEFT UTR or UPI transaction reference (at least 6 characters).',
+        })
         return
       }
+    } else if (settleMode === 'fail') {
+      if (trimmedNotes.length < 5) {
+        toast.error('Failure reason required', {
+          description: 'Please enter an audit note of at least 5 characters explaining why this payout failed.',
+        })
+        return
+      }
+    }
 
-      // Fallback for environments where window.Razorpay is not present (e.g. headless unit tests)
-      await adminService.updateAdminPayoutStatus(targetId, {
-        status: 'settled',
-        notes: 'Payout settled and confirmed by operations desk',
-      })
-      toast.success(`Payout ${target.id} disbursed via Razorpay`, {
-        description: `${formatCurrency(target.net)} sent to ${target.caregiverName} · ${target.recipientDetails?.upiId ? 'UPI: ' + target.recipientDetails.upiId : target.method}.`,
-      })
+    setIsSettling(true)
+    try {
+      let payload
+      if (settleMode === 'retry') {
+        payload = {
+          status: 'processing',
+          notes: trimmedNotes || 'Moved to processing for disbursal retry',
+        }
+      } else if (settleMode === 'fail') {
+        payload = {
+          status: 'failed',
+          notes: trimmedNotes,
+        }
+      } else if (settleMode === 'razorpayx') {
+        payload = {
+          status: 'settled',
+          disbursalMode: 'razorpayx',
+          notes: trimmedNotes || 'Automated RazorpayX disbursal initiated by admin',
+        }
+      } else {
+        const hasUpi = Boolean(approving.recipientDetails?.upiId)
+        payload = {
+          status: 'settled',
+          utr: trimmedUtr,
+          disbursalMethod: hasUpi
+            ? `Manual UPI (${approving.recipientDetails.upiId})`
+            : `Manual Bank Transfer (${approving.recipientDetails?.accountNumber ? '•••• ' + String(approving.recipientDetails.accountNumber).slice(-4) : 'Verified'})`,
+          notes: trimmedNotes || `Confirmed manual bank/UPI transfer (UTR: ${trimmedUtr})`,
+        }
+      }
+
+      const updated = await adminService.updateAdminPayoutStatus(targetId, payload)
+      const finalStatus = updated?.status || (settleMode === 'fail' ? 'Failed' : settleMode === 'retry' ? 'Processing' : 'Settled')
+
+      if (finalStatus === 'Processing' && settleMode === 'razorpayx') {
+        toast.info(`Payout ${approving.id} is processing in RazorpayX`, {
+          description: 'Bank transfer is queued/in progress and will be settled once RazorpayX confirms completion.',
+        })
+      } else if (finalStatus === 'Failed') {
+        toast.warning(`Payout ${approving.id} marked as Failed`, {
+          description: trimmedNotes,
+        })
+      } else if (finalStatus === 'Processing') {
+        toast.success(`Payout ${approving.id} moved to Processing`, {
+          description: 'Ready to settle via manual UTR confirmation or RazorpayX.',
+        })
+      } else {
+        toast.success(`Payout ${approving.id} settled`, {
+          description: `${formatCurrency(approving.net)} confirmed for ${approving.caregiverName}${updated?.utr ? ` · UTR: ${updated.utr}` : ''}.`,
+        })
+      }
+
       setApprovingId(null)
+      setUtrInput('')
+      setNotesInput('')
       await fetchPayouts()
     } catch (err) {
-      toast.error('Failed to settle payout', {
-        description: err?.message || 'An unexpected error occurred while updating the payout status.',
+      toast.error('Payout action could not be completed', {
+        description: err?.message || 'Transfer was not marked as settled. Verify bank/RazorpayX settings and try again.',
       })
-      setApprovingId(null)
     } finally {
       setIsSettling(false)
     }
@@ -317,15 +323,14 @@ export function PayoutsPage() {
           {p.status !== 'Settled' ? (
             <Button
               size="xs"
-              variant="success"
-              icon={Check}
-              loading={isSettling && approvingId === p.id}
+              variant={p.status === 'Failed' ? 'outline' : 'success'}
+              icon={p.status === 'Failed' ? RotateCcw : Check}
               onClick={(e) => {
                 e.stopPropagation()
-                handleApprove(p)
+                openApproveModal(p)
               }}
             >
-              Approve
+              {p.status === 'Failed' ? 'Retry' : 'Settle'}
             </Button>
           ) : null}
           <Button
@@ -498,8 +503,8 @@ export function PayoutsPage() {
               Download statement
             </Button>
             {viewing && viewing.status !== 'Settled' ? (
-              <Button icon={Check} onClick={() => setApprovingId(viewing.id)}>
-                Approve payout
+              <Button icon={viewing.status === 'Failed' ? RotateCcw : Check} onClick={() => openApproveModal(viewing)}>
+                {viewing.status === 'Failed' ? 'Retry payout' : 'Settle payout'}
               </Button>
             ) : null}
           </div>
@@ -569,15 +574,151 @@ export function PayoutsPage() {
               ) : null}
               {viewing.utr ? (
                 <div className="mt-2 rounded-lg border border-success-200 bg-success-50 p-2.5 text-success-800">
-                  <p className="font-bold">Razorpay Transfer Confirmed</p>
+                  <p className="font-bold">Transfer Confirmed</p>
                   <p className="mt-0.5 font-mono text-[11px]">UTR: {viewing.utr}</p>
                   {viewing.gatewayPayoutId ? <p className="font-mono text-[11px]">Payout ID: {viewing.gatewayPayoutId}</p> : null}
                 </div>
               ) : (
-                <p className="mt-1.5 text-muted">Disbursal is executed via Razorpay Payouts upon admin approval.</p>
+                <p className="mt-1.5 text-muted">Awaiting confirmed bank / UPI transfer or RazorpayX payout execution.</p>
               )}
             </div>
           </div>
+        ) : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(approving)}
+        onClose={() => !isSettling && setApprovingId(null)}
+        title={approving ? `${approving.status === 'Failed' ? 'Retry payout' : 'Settle payout'} · ${approving.id}` : 'Settle payout'}
+        subtitle={approving ? `${approving.caregiverName} · Net payable ${formatCurrency(approving.net)}` : ''}
+        size="md"
+        footer={
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="ghost" onClick={() => setApprovingId(null)} disabled={isSettling}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="admin-payout-settle-form"
+              loading={isSettling}
+              variant={settleMode === 'fail' ? 'danger' : 'success'}
+              icon={settleMode === 'fail' ? AlertTriangle : settleMode === 'retry' ? RotateCcw : Check}
+            >
+              {settleMode === 'fail'
+                ? 'Mark Payout Failed'
+                : settleMode === 'retry'
+                  ? 'Move to Processing'
+                  : settleMode === 'razorpayx'
+                    ? 'Execute RazorpayX Payout'
+                    : 'Confirm & Mark Settled'}
+            </Button>
+          </div>
+        }
+      >
+        {approving ? (
+          <form id="admin-payout-settle-form" onSubmit={handleSubmitPayoutAction} className="space-y-4">
+            <div className="rounded-xl border border-line bg-slate-50 p-3.5 text-xs">
+              <p className="font-semibold text-ink">Caretaker Bank / UPI Details</p>
+              {approving.recipientDetails?.upiId ? (
+                <p className="mt-1 text-ink">
+                  UPI ID: <span className="font-mono font-semibold">{approving.recipientDetails.upiId}</span>
+                </p>
+              ) : null}
+              {approving.recipientDetails?.accountNumber ? (
+                <p className="mt-1 text-ink">
+                  Account: <span className="font-mono font-semibold">{approving.recipientDetails.accountNumber}</span> · IFSC:{' '}
+                  <span className="font-mono font-semibold">{approving.recipientDetails.ifsc || '—'}</span>
+                </p>
+              ) : null}
+              {!approving.recipientDetails?.upiId && !approving.recipientDetails?.accountNumber ? (
+                <p className="mt-1 text-warning-700">
+                  No bank/UPI details found on this payout record. Verify caretaker profile before transferring.
+                </p>
+              ) : null}
+            </div>
+
+            {approving.status === 'Failed' ? (
+              <div className="rounded-xl border border-warning-200 bg-warning-50 p-3 text-xs text-warning-900">
+                This payout previously failed. Move it back to <strong>Processing</strong> first before retrying settlement.
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSettleMode('manual')}
+                  className={`rounded-xl border px-3 py-2 text-left text-xs transition cursor-pointer ${
+                    settleMode === 'manual'
+                      ? 'border-primary-700 bg-mint-50 font-semibold text-primary-900 ring-1 ring-primary-700/20'
+                      : 'border-line bg-white text-muted hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="block font-bold">Manual Bank / UPI</span>
+                  <span className="mt-0.5 block text-[11px] opacity-80">Enter real UTR ref</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettleMode('razorpayx')}
+                  className={`rounded-xl border px-3 py-2 text-left text-xs transition cursor-pointer ${
+                    settleMode === 'razorpayx'
+                      ? 'border-primary-700 bg-mint-50 font-semibold text-primary-900 ring-1 ring-primary-700/20'
+                      : 'border-line bg-white text-muted hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="block font-bold">RazorpayX API</span>
+                  <span className="mt-0.5 block text-[11px] opacity-80">Auto bank payout</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettleMode('fail')}
+                  className={`rounded-xl border px-3 py-2 text-left text-xs transition cursor-pointer ${
+                    settleMode === 'fail'
+                      ? 'border-rose-600 bg-rose-50 font-semibold text-rose-800 ring-1 ring-rose-600/20'
+                      : 'border-line bg-white text-muted hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="block font-bold">Mark Failed</span>
+                  <span className="mt-0.5 block text-[11px] opacity-80">Record bank reject</span>
+                </button>
+              </div>
+            )}
+
+            {settleMode === 'manual' && approving.status !== 'Failed' ? (
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-ink">
+                  Bank UTR / UPI Transaction Reference *
+                </label>
+                <input
+                  type="text"
+                  value={utrInput}
+                  onChange={(e) => setUtrInput(e.target.value)}
+                  placeholder="e.g. 431298761234 or UPI ref"
+                  className="w-full rounded-xl border border-line-strong bg-white px-3.5 py-2.5 text-sm text-ink outline-none focus:border-primary-600"
+                  required
+                />
+                <p className="mt-1 text-[11px] text-muted">
+                  Only confirm after completing the bank/UPI transfer to the caretaker.
+                </p>
+              </div>
+            ) : null}
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-ink">
+                {settleMode === 'fail' ? 'Failure Reason / Audit Note *' : 'Operations Note (optional)'}
+              </label>
+              <textarea
+                rows={2}
+                value={notesInput}
+                onChange={(e) => setNotesInput(e.target.value)}
+                placeholder={
+                  settleMode === 'fail'
+                    ? 'e.g. Invalid IFSC code or bank transfer rejected'
+                    : 'Optional verification note'
+                }
+                className="w-full rounded-xl border border-line-strong bg-white px-3.5 py-2 text-sm text-ink outline-none focus:border-primary-600"
+                required={settleMode === 'fail'}
+              />
+            </div>
+          </form>
         ) : null}
       </Modal>
     </div>

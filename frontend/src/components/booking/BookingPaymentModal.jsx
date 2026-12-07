@@ -40,70 +40,54 @@ export function BookingPaymentModal({
 
     if (isMongoObjectId(targetBookingId)) {
       try {
-        await financeService.loadRazorpayScript()
-        const orderRes = await financeService.createPaymentOrder(targetBookingId)
-
-        if (typeof window !== 'undefined' && window.Razorpay && orderRes?.order?.id) {
-          const rzp = new window.Razorpay({
-            key: orderRes.order?.keyId || orderRes.keyId || 'rzp_test_bystander_sandbox',
-            amount: orderRes.order?.amount,
-            currency: orderRes.order?.currency || 'INR',
-            name: 'Bystander Healthcare',
-            description: `${booking.service || 'Bedside Care'} · ${shortBookingId} (${methodLabel})`,
-            order_id: orderRes.order?.id,
-            prefill: {
-              name: customerName || 'Customer',
-              email: customerEmail || '',
-              contact: customerPhone || '',
-            },
-            theme: { color: '#0F766E' },
-            handler: async function (response) {
-              try {
-                await financeService.verifyPaymentSignature({
-                  bookingId: targetBookingId,
-                  razorpay_order_id: response.razorpay_order_id,
-                  razorpay_payment_id: response.razorpay_payment_id,
-                  razorpay_signature: response.razorpay_signature,
-                })
-              } catch (vErr) {
-                console.warn('[Razorpay Verification Notice]', vErr.message)
-              }
-              const nextStatus = isCompleted ? 'Paid' : 'Escrow Held'
-              toast.success(
-                isCompleted
-                  ? 'Payment settled via Razorpay!'
-                  : 'Payment secured in Razorpay Escrow',
-                {
-                  description: isCompleted
-                    ? `Tx: ${response.razorpay_payment_id}. Caretaker payment settled.`
-                    : `Tx: ${response.razorpay_payment_id}. Funds held until shift completion.`,
-                },
-              )
-              setPaying(false)
-              onClose?.()
-              await onPaymentSuccess?.({
-                booking,
-                paymentStatus: nextStatus,
-                methodLabel,
-                txId: response.razorpay_payment_id,
-              })
-            },
-            modal: {
-              ondismiss: function () {
-                setPaying(false)
+        await financeService.startRazorpayBookingCheckout({
+          bookingId: targetBookingId,
+          description: `${booking.service || 'Bedside Care'} · ${shortBookingId} (${methodLabel})`,
+          prefill: {
+            name: customerName || 'Customer',
+            email: customerEmail || '',
+            contact: customerPhone || '',
+          },
+          themeColor: '#0F766E',
+          onVerified: async (response) => {
+            const nextStatus = isCompleted ? 'Paid' : 'Escrow Held'
+            const txRef = response?.razorpay_payment_id ? `Tx: ${response.razorpay_payment_id}. ` : ''
+            toast.success(
+              isCompleted
+                ? 'Payment settled via Razorpay!'
+                : 'Payment secured in Razorpay Escrow',
+              {
+                description: isCompleted
+                  ? `${txRef}Caretaker payment settled.`
+                  : `${txRef}Funds held until shift completion.`,
               },
-            },
-          })
-          rzp.open()
-          return
-        }
-
-        await financeService.simulateBookingPayment(targetBookingId, {
-          status: isCompleted ? 'SIMULATED_RELEASED_TO_CAREGIVER' : 'SIMULATED_ESCROW_HELD',
+            )
+            setPaying(false)
+            onClose?.()
+            await onPaymentSuccess?.({
+              booking,
+              paymentStatus: nextStatus,
+              methodLabel,
+              txId: response?.razorpay_payment_id || null,
+            })
+          },
+          onFailure: (err) => {
+            setPaying(false)
+            toast.error('Payment verification failed', {
+              description: err?.message || 'Could not confirm payment with the server. Please try again.',
+            })
+          },
+          onDismiss: () => {
+            setPaying(false)
+          },
         })
       } catch (err) {
-        console.warn('[Razorpay Order Fallback]', err.message)
+        setPaying(false)
+        toast.error('Unable to start payment', {
+          description: err?.message || 'Could not initialize Razorpay checkout. Please try again.',
+        })
       }
+      return
     }
 
     const nextStatus = isCompleted ? 'Paid' : 'Escrow Held'

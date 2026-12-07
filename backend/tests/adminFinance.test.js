@@ -12,6 +12,7 @@ import {
   normalizeFinanceStatus,
 } from '../src/middleware/validateAdminFinance.js';
 import * as adminFinanceService from '../src/services/adminFinanceService.js';
+import { executeRazorpayPayout } from '../src/services/razorpayPayoutService.js';
 import { Transaction } from '../src/models/Transaction.js';
 import { Payout } from '../src/models/Payout.js';
 import { Booking } from '../src/models/Booking.js';
@@ -1774,5 +1775,237 @@ test('Step 14 - 33: createPayoutDisbursalOrder creates a Razorpay order and retu
       await mongoose.disconnect();
     }
     await replSet.stop();
+  }
+});
+
+// -----------------------------------------------------------------------------
+// Test 34: executeRazorpayPayout fails closed without faking IDs or UTRs (B-07)
+// -----------------------------------------------------------------------------
+test('Step 14 - 34: executeRazorpayPayout fails closed when bank details, RazorpayX account, or API fail', async () => {
+  const prevAcc = process.env.RAZORPAYX_ACCOUNT_NUMBER;
+  const prevKey = process.env.RAZORPAY_KEY_ID;
+  const prevSecret = process.env.RAZORPAY_KEY_SECRET;
+  const origFetch = globalThis.fetch;
+
+  try {
+    // 1. Missing caregiver bank details rejected
+    await assert.rejects(
+      () =>
+        executeRazorpayPayout({
+          caregiverUser: { fullName: 'Test Caregiver', phone: '9876543210' },
+          caregiverProfile: { bank: {} },
+          amount: 500,
+          payoutNumber: 'PO-TEST-BANK',
+        }),
+      (err) => err.statusCode === 400 && /bank account or UPI/i.test(err.message),
+    );
+
+    // 2. Missing RAZORPAYX_ACCOUNT_NUMBER rejected with 503
+    delete process.env.RAZORPAYX_ACCOUNT_NUMBER;
+    await assert.rejects(
+      () =>
+        executeRazorpayPayout({
+          caregiverUser: { fullName: 'Test Caregiver', phone: '9876543210' },
+          caregiverProfile: { bank: { upiId: 'cg@okicici' } },
+          amount: 500,
+          payoutNumber: 'PO-TEST-NOACC',
+        }),
+      (err) => err.statusCode === 503 && /RAZORPAYX_ACCOUNT_NUMBER/i.test(err.message),
+    );
+
+    // 3. Failed RazorpayX HTTP call throws 502 instead of fabricating pout_test_
+    process.env.RAZORPAYX_ACCOUNT_NUMBER = '2323230000112233';
+    process.env.RAZORPAY_KEY_ID = 'rzp_test_valid123456';
+    process.env.RAZORPAY_KEY_SECRET = 'secret_valid_123456';
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/contacts')) {
+        return new Response(JSON.stringify({ id: 'cont_real_1' }), { status: 200 });
+      }
+      if (String(url).includes('/fund_accounts')) {
+        return new Response(JSON.stringify({ id: 'fa_real_1' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: { description: 'Insufficient balance' } }), { status: 400 });
+    };
+
+    await assert.rejects(
+      () =>
+        executeRazorpayPayout({
+          caregiverUser: { fullName: 'Test Caregiver', phone: '9876543210', email: 'cg@example.com' },
+          caregiverProfile: { bank: { upiId: 'cg@okicici' } },
+          amount: 500,
+          payoutNumber: 'PO-TEST-FAIL',
+        }),
+      (err) => err.statusCode === 502 && /Insufficient balance/i.test(err.message),
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prevAcc === undefined) delete process.env.RAZORPAYX_ACCOUNT_NUMBER;
+    else process.env.RAZORPAYX_ACCOUNT_NUMBER = prevAcc;
+    if (prevKey === undefined) delete process.env.RAZORPAY_KEY_ID;
+    else process.env.RAZORPAY_KEY_ID = prevKey;
+    if (prevSecret === undefined) delete process.env.RAZORPAY_KEY_SECRET;
+    else process.env.RAZORPAY_KEY_SECRET = prevSecret;
+  }
+});
+
+// -----------------------------------------------------------------------------
+// Test 35: updatePayoutStatus requires real UTR or RazorpayX in production (B-07)
+// -----------------------------------------------------------------------------
+test('Step 14 - 35: updatePayoutStatus rejects unconfirmed settlement and records genuine manual UTR', async () => {
+  const origFindOne = Payout.findOne;
+  const origEnv = process.env.NODE_ENV;
+  const adminUser = { _id: new mongoose.Types.ObjectId(), fullName: 'Admin User' };
+
+  const makeMockPayout = () => ({
+    _id: new mongoose.Types.ObjectId(),
+    payoutNumber: 'PO-20261207-B07',
+    caregiver: new mongoose.Types.ObjectId(),
+    status: 'pending',
+    notes: '',
+    utr: null,
+    settledAt: null,
+    save: async function () {
+      return this;
+    },
+  });
+
+  try {
+    process.env.NODE_ENV = 'production';
+    Payout.findOne = async () => makeMockPayout();
+
+    // 1. Settling without UTR or RazorpayX mode must fail
+    await assert.rejects(
+      () => adminFinanceService.updatePayoutStatus('PO-20261207-B07', { status: 'settled' }, adminUser),
+      (err) => err.statusCode === 400 && /UTR reference/i.test(err.message),
+    );
+
+    // 2. Fake pout_test_ UTR must fail
+    await assert.rejects(
+      () =>
+        adminFinanceService.updatePayoutStatus(
+          'PO-20261207-B07',
+          { status: 'settled', utr: 'pout_test_fake123' },
+          adminUser,
+        ),
+      (err) => err.statusCode === 400 && /genuine/i.test(err.message),
+    );
+
+    // 3. Genuine bank UTR settles cleanly and records UTR + settledAt
+    const settled = await adminFinanceService.updatePayoutStatus(
+      'PO-20261207-B07',
+      { status: 'settled', utr: 'UTR431298761234', disbursalMethod: 'Manual IMPS', notes: 'Bank transfer verified' },
+      adminUser,
+    );
+    assert.equal(settled.status, 'settled');
+    assert.equal(settled.utr, 'UTR431298761234');
+    assert.equal(settled.disbursalMethod, 'Manual IMPS');
+    assert.ok(settled.settledAt instanceof Date);
+  } finally {
+    Payout.findOne = origFindOne;
+    process.env.NODE_ENV = origEnv;
+  }
+});
+
+test('Step 14 - 36: getCanonicalFinancialSummary builds de-orphaned $lookup pipeline for Dashboard, Payments, and Commissions', async () => {
+  const origAggregate = Transaction.aggregate;
+  let capturedPipeline = null;
+
+  try {
+    Transaction.aggregate = async (pipeline) => {
+      capturedPipeline = pipeline;
+      return [
+        {
+          gross: 4400,
+          commission: 528,
+          baseTotal: 4400,
+          escrow: 400,
+          accruedCommission: 48,
+          accruedCount: 1,
+          settledCommission: 480,
+          settledCount: 2,
+          cancelled: 1200,
+          refunded: 0,
+        },
+      ];
+    };
+
+    const summary = await adminFinanceService.getCanonicalFinancialSummary({ createdAt: { $gte: new Date('2026-01-01') } });
+
+    assert.ok(Array.isArray(capturedPipeline));
+    assert.ok(capturedPipeline[0].$match, 'Optional match filter is applied first');
+    const lookupStage = capturedPipeline.find((s) => s.$lookup);
+    assert.equal(lookupStage.$lookup.from, 'bookings');
+    assert.ok(capturedPipeline.some((s) => s.$unwind === '$bookingDoc'));
+
+    const addFields = capturedPipeline.find((s) => s.$addFields).$addFields;
+    const voidedExpr = JSON.stringify(addFields.isVoided);
+    assert.ok(voidedExpr.includes('cancelled') && voidedExpr.includes('rejected') && voidedExpr.includes('expired'));
+
+    const escrowExpr = JSON.stringify(addFields.isTrulyEscrowHeld);
+    assert.ok(escrowExpr.includes('$bookingDoc.paymentStatus') && escrowExpr.includes('escrow_held'));
+
+    assert.equal(summary.gross, 4400);
+    assert.equal(summary.commission, 528);
+    assert.equal(summary.escrow, 400);
+    assert.equal(summary.cancelled, 1200);
+
+    // Empty aggregation falls back safely to zeros
+    Transaction.aggregate = async () => [];
+    const emptySummary = await adminFinanceService.getCanonicalFinancialSummary();
+    assert.deepEqual(emptySummary, {
+      gross: 0,
+      commission: 0,
+      baseTotal: 0,
+      escrow: 0,
+      accruedCommission: 0,
+      accruedCount: 0,
+      settledCommission: 0,
+      refunded: 0,
+      cancelled: 0,
+    });
+  } finally {
+    Transaction.aggregate = origAggregate;
+  }
+});
+
+test('Step 14 - 37: recordBookingTransaction resyncs breakdown commission to 12% of updated booking totalAmount', async () => {
+  const origFindOne = Transaction.findOne;
+  const bookingId = new mongoose.Types.ObjectId();
+  const existingTx = {
+    _id: new mongoose.Types.ObjectId(),
+    transactionNumber: 'TXN-RESYNC-01',
+    booking: bookingId,
+    amount: 33600,
+    status: 'escrow_held',
+    breakdown: {
+      baseAmount: 9072,
+      platformFee: 0,
+      tax: 0,
+      commission: 1089,
+      caregiverPayout: 32511,
+    },
+    save: async function () {
+      return this;
+    },
+  };
+
+  try {
+    Transaction.findOne = async () => existingTx;
+    const bookingDoc = {
+      _id: bookingId,
+      customer: new mongoose.Types.ObjectId(),
+      caregiver: new mongoose.Types.ObjectId(),
+      totalAmount: 33600,
+      paymentStatus: 'escrow_held',
+      status: 'confirmed',
+    };
+
+    const updated = await adminFinanceService.recordBookingTransaction(bookingDoc, 'escrow_held');
+    assert.equal(updated.amount, 33600);
+    assert.equal(updated.breakdown.baseAmount, 33600);
+    assert.equal(updated.breakdown.commission, Math.round(33600 * 0.12)); // 4032
+    assert.equal(updated.breakdown.caregiverPayout, 33600 - 4032);
+  } finally {
+    Transaction.findOne = origFindOne;
   }
 });

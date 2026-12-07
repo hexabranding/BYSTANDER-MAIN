@@ -127,16 +127,16 @@ export const loadRazorpayScript = () => {
 }
 
 /**
- * Retrieves the public Razorpay test key ID
+ * Retrieves the public Razorpay key ID
  * @returns {Promise<string>}
  */
 export const getRazorpayKey = async () => {
-  try {
-    const response = await apiClient.get('/payments/key')
-    return response?.keyId || response?.data?.keyId || 'rzp_test_bystander_sandbox'
-  } catch (_) {
-    return 'rzp_test_bystander_sandbox'
+  const response = await apiClient.get('/payments/key')
+  const keyId = response?.keyId || response?.data?.keyId
+  if (!keyId) {
+    throw new Error('Payment gateway key is not configured')
   }
+  return keyId
 }
 
 /**
@@ -171,6 +171,79 @@ export const releaseEscrow = async (bookingId) => {
   return response?.data || response
 }
 
+/**
+ * Opens Razorpay Checkout for a booking and enforces strict server-side order & signature verification.
+ * Never falls back to simulated success if order creation, checkout, or verification fails.
+ *
+ * @param {Object} params
+ * @returns {Promise<void>}
+ */
+export const startRazorpayBookingCheckout = async ({
+  bookingId,
+  description,
+  prefill = {},
+  themeColor = '#0F766E',
+  onVerified,
+  onFailure,
+  onDismiss,
+}) => {
+  const loaded = await loadRazorpayScript()
+  if (!loaded || typeof window === 'undefined' || !window.Razorpay) {
+    throw new Error('Unable to load Razorpay Checkout. Please check your connection and try again.')
+  }
+
+  const orderRes = await createPaymentOrder(bookingId)
+
+  if (orderRes?.alreadyPaid) {
+    await onVerified?.(null, orderRes)
+    return
+  }
+
+  const key = orderRes?.order?.keyId || orderRes?.keyId
+  const orderId = orderRes?.order?.id
+  if (!key || !orderId) {
+    throw new Error('Unable to initialize payment order with Razorpay.')
+  }
+
+  const rzp = new window.Razorpay({
+    key,
+    amount: orderRes.order.amount,
+    currency: orderRes.order.currency || 'INR',
+    name: 'Bystander Healthcare',
+    description: description || 'Bedside Care Shift Escrow',
+    order_id: orderId,
+    prefill,
+    theme: { color: themeColor },
+    handler: async (response) => {
+      try {
+        const verification = await verifyPaymentSignature({
+          bookingId,
+          razorpay_order_id: response.razorpay_order_id,
+          razorpay_payment_id: response.razorpay_payment_id,
+          razorpay_signature: response.razorpay_signature,
+        })
+        await onVerified?.(response, verification)
+      } catch (err) {
+        onFailure?.(err)
+      }
+    },
+    modal: {
+      ondismiss: () => {
+        onDismiss?.()
+      },
+    },
+  })
+
+  if (typeof rzp.on === 'function') {
+    rzp.on('payment.failed', (resp) => {
+      const msg = resp?.error?.description || resp?.error?.reason || 'Payment could not be completed.'
+      onFailure?.(new Error(msg))
+    })
+  }
+
+  rzp.open()
+}
+
 export const financeService = {
   getCustomerPayments,
   getCaregiverEarnings,
@@ -180,6 +253,7 @@ export const financeService = {
   createPaymentOrder,
   verifyPaymentSignature,
   releaseEscrow,
+  startRazorpayBookingCheckout,
   simulateBookingPayment,
   getSimulatedBookingPayment,
 }

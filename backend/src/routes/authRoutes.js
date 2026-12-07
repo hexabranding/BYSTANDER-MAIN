@@ -5,6 +5,8 @@ import {
   validateCustomerRegistration,
   validateCaregiverRegistration,
   validateLogin,
+  validateForgotPassword,
+  validateResetPassword,
 } from '../middleware/validate.js';
 import { authLimiter } from '../middleware/rateLimiter.js';
 
@@ -42,5 +44,9 @@ router.post('/guest/verify-otp', authLimiter, authController.verifyGuestOtp);
 
 // 7. Set/Update Password (Requires Authentication)
 router.post('/set-password', authenticate, authController.setPassword);
+
+// 8. Password Reset Flow (Public, rate-limited)
+router.post('/forgot-password', authLimiter, validateForgotPassword, authController.forgotPassword);
+router.post('/reset-password', authLimiter, validateResetPassword, authController.resetPassword);
 
 export default router;

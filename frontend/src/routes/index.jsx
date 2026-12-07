@@ -8,75 +8,105 @@ import { ProtectedRoute } from '@/components/common/ProtectedRoute'
 import { CaregiverVerifiedRoute } from '@/components/common/CaregiverVerifiedRoute'
 import { CUSTOMER_NAV, CAREGIVER_NAV, ADMIN_NAV, AMBULANCE_NAV } from '@/routes/nav'
 import { PageLoader } from '@/components/common/States'
+import CustomerInvoices from '@/pages/customer/InvoicesPage'
+import CustomerMessages from '@/pages/customer/MessagesPage'
+import CustomerComplaints from '@/pages/customer/ComplaintsPage'
+import CustomerReviewsPage from '@/pages/customer/ReviewsPage'
+
+/**
+ * Retries failed dynamic chunk imports so stale deployment hashes or brief
+ * network hiccups do not leave pages stuck on the Suspense Loading spinner.
+ */
+const lazyWithRetry = (importer) =>
+  lazy(async () => {
+    const reloadFlag = 'bystander.chunk_reloaded'
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const mod = await importer()
+        if (typeof window !== 'undefined') {
+          window.sessionStorage.removeItem(reloadFlag)
+        }
+        return mod
+      } catch (err) {
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 400))
+          continue
+        }
+        if (typeof window !== 'undefined' && !window.sessionStorage.getItem(reloadFlag)) {
+          window.sessionStorage.setItem(reloadFlag, '1')
+          window.location.reload()
+          return new Promise(() => {})
+        }
+        throw err
+      }
+    }
+    return importer()
+  })
 
 // Public Pages (Code-split lazy chunks)
-const HomePage = lazy(() => import('@/pages/public/HomePage'))
-const ServicesPage = lazy(() => import('@/pages/public/ServicesPage'))
-const PublicBookCaregiverPage = lazy(() => import('@/pages/public/BookCaregiverPage'))
-const AboutPage = lazy(() => import('@/pages/public/AboutPage'))
-const ContactPage = lazy(() => import('@/pages/public/ContactPage'))
-const LegalPage = lazy(() => import('@/pages/public/LegalPage'))
-const NotFoundPage = lazy(() => import('@/pages/public/NotFoundPage'))
+const HomePage = lazyWithRetry(() => import('@/pages/public/HomePage'))
+const ServicesPage = lazyWithRetry(() => import('@/pages/public/ServicesPage'))
+const PublicBookCaregiverPage = lazyWithRetry(() => import('@/pages/public/BookCaregiverPage'))
+const AboutPage = lazyWithRetry(() => import('@/pages/public/AboutPage'))
+const ContactPage = lazyWithRetry(() => import('@/pages/public/ContactPage'))
+const LegalPage = lazyWithRetry(() => import('@/pages/public/LegalPage'))
+const NotFoundPage = lazyWithRetry(() => import('@/pages/public/NotFoundPage'))
 
 // Auth Pages (Code-split lazy chunks)
-const LoginPage = lazy(() => import('@/pages/auth/LoginPage'))
-const RegisterPage = lazy(() => import('@/pages/auth/RegisterPage'))
-const RegisterCustomerPage = lazy(() => import('@/pages/auth/RegisterCustomerPage'))
-const RegisterCaregiverPage = lazy(() => import('@/pages/auth/RegisterCaregiverPage'))
-const RegisterAmbulancePage = lazy(() => import('@/pages/auth/RegisterAmbulancePage'))
-const ForgotPasswordPage = lazy(() => import('@/pages/auth/ForgotPasswordPage'))
-const ResetPasswordPage = lazy(() => import('@/pages/auth/ResetPasswordPage'))
-const VerifyOtpPage = lazy(() => import('@/pages/auth/VerifyOtpPage'))
+const LoginPage = lazyWithRetry(() => import('@/pages/auth/LoginPage'))
+const RegisterPage = lazyWithRetry(() => import('@/pages/auth/RegisterPage'))
+const RegisterCustomerPage = lazyWithRetry(() => import('@/pages/auth/RegisterCustomerPage'))
+const RegisterCaregiverPage = lazyWithRetry(() => import('@/pages/auth/RegisterCaregiverPage'))
+const RegisterAmbulancePage = lazyWithRetry(() => import('@/pages/auth/RegisterAmbulancePage'))
+const ForgotPasswordPage = lazyWithRetry(() => import('@/pages/auth/ForgotPasswordPage'))
+const ResetPasswordPage = lazyWithRetry(() => import('@/pages/auth/ResetPasswordPage'))
+const VerifyOtpPage = lazyWithRetry(() => import('@/pages/auth/VerifyOtpPage'))
 
-// Customer Pages (Code-split lazy chunks)
-const CustomerDashboard = lazy(() => import('@/pages/customer/DashboardPage'))
-const BookCaregiverPage = lazy(() => import('@/pages/customer/BookCaregiverPage'))
-const CustomerBookings = lazy(() => import('@/pages/customer/BookingsPage'))
-const CustomerBookingDetails = lazy(() => import('@/pages/customer/BookingDetailsPage'))
-const CustomerCaregivers = lazy(() => import('@/pages/customer/CaregiversPage'))
-const AcceptedCaregiversPage = lazy(() => import('@/pages/customer/AcceptedCaregiversPage'))
-const CustomerInvoices = lazy(() => import('@/pages/customer/InvoicesPage'))
-const CustomerMessages = lazy(() => import('@/pages/customer/MessagesPage'))
-const CustomerComplaints = lazy(() => import('@/pages/customer/ComplaintsPage'))
-const CustomerReviewsPage = lazy(() => import('@/pages/customer/ReviewsPage'))
-const CustomerProfile = lazy(() => import('@/pages/customer/ProfilePage'))
-const CustomerAmbulancesPage = lazy(() => import('@/pages/customer/AmbulancesPage'))
+// Customer Pages (Invoices, Messages, Complaints & Reviews statically bundled to eliminate Loading... hangs)
+const CustomerDashboard = lazyWithRetry(() => import('@/pages/customer/DashboardPage'))
+const BookCaregiverPage = lazyWithRetry(() => import('@/pages/customer/BookCaregiverPage'))
+const CustomerBookings = lazyWithRetry(() => import('@/pages/customer/BookingsPage'))
+const CustomerBookingDetails = lazyWithRetry(() => import('@/pages/customer/BookingDetailsPage'))
+const CustomerCaregivers = lazyWithRetry(() => import('@/pages/customer/CaregiversPage'))
+const AcceptedCaregiversPage = lazyWithRetry(() => import('@/pages/customer/AcceptedCaregiversPage'))
+const CustomerProfile = lazyWithRetry(() => import('@/pages/customer/ProfilePage'))
+const CustomerAmbulancesPage = lazyWithRetry(() => import('@/pages/customer/AmbulancesPage'))
 
 // Caregiver Pages (Code-split lazy chunks)
-const CaregiverDashboard = lazy(() => import('@/pages/caregiver/DashboardPage'))
-const JobsPage = lazy(() => import('@/pages/caregiver/JobsPage'))
-const JobDetailsPage = lazy(() => import('@/pages/caregiver/JobDetailsPage'))
-const CaregiverBookings = lazy(() => import('@/pages/caregiver/BookingsPage'))
-const EarningsPage = lazy(() => import('@/pages/caregiver/EarningsPage'))
-const ReviewsPage = lazy(() => import('@/pages/caregiver/ReviewsPage'))
-const CaregiverMessages = lazy(() => import('@/pages/caregiver/MessagesPage'))
-const DocumentsPage = lazy(() => import('@/pages/caregiver/DocumentsPage'))
-const CaregiverProfile = lazy(() => import('@/pages/caregiver/ProfilePage'))
-const CaregiverAmbulancesPage = lazy(() => import('@/pages/caregiver/AmbulancesPage'))
+const CaregiverDashboard = lazyWithRetry(() => import('@/pages/caregiver/DashboardPage'))
+const JobsPage = lazyWithRetry(() => import('@/pages/caregiver/JobsPage'))
+const JobDetailsPage = lazyWithRetry(() => import('@/pages/caregiver/JobDetailsPage'))
+const CaregiverBookings = lazyWithRetry(() => import('@/pages/caregiver/BookingsPage'))
+const EarningsPage = lazyWithRetry(() => import('@/pages/caregiver/EarningsPage'))
+const ReviewsPage = lazyWithRetry(() => import('@/pages/caregiver/ReviewsPage'))
+const CaregiverMessages = lazyWithRetry(() => import('@/pages/caregiver/MessagesPage'))
+const DocumentsPage = lazyWithRetry(() => import('@/pages/caregiver/DocumentsPage'))
+const CaregiverProfile = lazyWithRetry(() => import('@/pages/caregiver/ProfilePage'))
+const CaregiverAmbulancesPage = lazyWithRetry(() => import('@/pages/caregiver/AmbulancesPage'))
 
 // Admin Pages (Code-split lazy chunks)
-const AdminDashboard = lazy(() => import('@/pages/admin/DashboardPage'))
-const CustomersPage = lazy(() => import('@/pages/admin/CustomersPage'))
-const AdminCaregivers = lazy(() => import('@/pages/admin/CaregiversPage'))
-const NursingStudentsPage = lazy(() => import('@/pages/admin/NursingStudentsPage'))
-const HospitalsPage = lazy(() => import('@/pages/admin/HospitalsPage'))
-const VerificationsPage = lazy(() => import('@/pages/admin/VerificationsPage'))
-const AdminBookings = lazy(() => import('@/pages/admin/BookingsPage'))
-const AdminPayments = lazy(() => import('@/pages/admin/PaymentsPage'))
-const CommissionsPage = lazy(() => import('@/pages/admin/CommissionsPage'))
-const PayoutsPage = lazy(() => import('@/pages/admin/PayoutsPage'))
-const AdminInvoices = lazy(() => import('@/pages/admin/InvoicesPage'))
-const AdminComplaints = lazy(() => import('@/pages/admin/ComplaintsPage'))
-const BlacklistPage = lazy(() => import('@/pages/admin/BlacklistPage'))
-const RatingsPage = lazy(() => import('@/pages/admin/RatingsPage'))
-const ReportsPage = lazy(() => import('@/pages/admin/ReportsPage'))
-const SettingsPage = lazy(() => import('@/pages/admin/SettingsPage'))
-const AdminPricingPage = lazy(() => import('@/pages/admin/PricingPage'))
-const AdminAmbulancesPage = lazy(() => import('@/pages/admin/AmbulancesPage'))
+const AdminDashboard = lazyWithRetry(() => import('@/pages/admin/DashboardPage'))
+const CustomersPage = lazyWithRetry(() => import('@/pages/admin/CustomersPage'))
+const AdminCaregivers = lazyWithRetry(() => import('@/pages/admin/CaregiversPage'))
+const NursingStudentsPage = lazyWithRetry(() => import('@/pages/admin/NursingStudentsPage'))
+const HospitalsPage = lazyWithRetry(() => import('@/pages/admin/HospitalsPage'))
+const VerificationsPage = lazyWithRetry(() => import('@/pages/admin/VerificationsPage'))
+const AdminBookings = lazyWithRetry(() => import('@/pages/admin/BookingsPage'))
+const AdminPayments = lazyWithRetry(() => import('@/pages/admin/PaymentsPage'))
+const CommissionsPage = lazyWithRetry(() => import('@/pages/admin/CommissionsPage'))
+const PayoutsPage = lazyWithRetry(() => import('@/pages/admin/PayoutsPage'))
+const AdminInvoices = lazyWithRetry(() => import('@/pages/admin/InvoicesPage'))
+const AdminComplaints = lazyWithRetry(() => import('@/pages/admin/ComplaintsPage'))
+const BlacklistPage = lazyWithRetry(() => import('@/pages/admin/BlacklistPage'))
+const RatingsPage = lazyWithRetry(() => import('@/pages/admin/RatingsPage'))
+const ReportsPage = lazyWithRetry(() => import('@/pages/admin/ReportsPage'))
+const SettingsPage = lazyWithRetry(() => import('@/pages/admin/SettingsPage'))
+const AdminPricingPage = lazyWithRetry(() => import('@/pages/admin/PricingPage'))
+const AdminAmbulancesPage = lazyWithRetry(() => import('@/pages/admin/AmbulancesPage'))
 
 // Ambulance Pages (Code-split lazy chunks)
-const AmbulanceDashboardPage = lazy(() => import('@/pages/ambulance/DashboardPage'))
-const AmbulanceProfilePage = lazy(() => import('@/pages/ambulance/ProfilePage'))
+const AmbulanceDashboardPage = lazyWithRetry(() => import('@/pages/ambulance/DashboardPage'))
+const AmbulanceProfilePage = lazyWithRetry(() => import('@/pages/ambulance/ProfilePage'))
 
 export function AppRoutes() {
   return (

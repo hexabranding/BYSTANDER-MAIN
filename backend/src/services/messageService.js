@@ -65,13 +65,20 @@ export const sendMessage = async (user, messageData) => {
   }
 
   // 3. Object-level participant authorization
-  const isCustomer = booking.customer.toString() === user._id.toString();
-  const isCaregiver = booking.caregiverUser.toString() === user._id.toString();
+  const isCustomer = Boolean(booking.customer && booking.customer.toString() === user._id.toString());
+  const isCaregiver = Boolean(booking.caregiverUser && booking.caregiverUser.toString() === user._id.toString());
 
   if (!isCustomer && !isCaregiver) {
     const err = new Error('You are not an authorized participant for this booking engagement');
     err.statusCode = 403;
     err.name = 'ForbiddenError';
+    throw err;
+  }
+
+  if (!booking.caregiverUser) {
+    const err = new Error('A caregiver must be assigned before messaging can begin.');
+    err.statusCode = 400;
+    err.name = 'ValidationError';
     throw err;
   }
 
@@ -164,8 +171,8 @@ export const getMessages = async (user, bookingId, query = {}) => {
   }
 
   // Participant or Admin authorization
-  const isCustomer = booking.customer.toString() === user._id.toString();
-  const isCaregiver = booking.caregiverUser.toString() === user._id.toString();
+  const isCustomer = Boolean(booking.customer && booking.customer.toString() === user._id.toString());
+  const isCaregiver = Boolean(booking.caregiverUser && booking.caregiverUser.toString() === user._id.toString());
   const isAdmin = user.role === 'admin';
 
   if (!isCustomer && !isCaregiver && !isAdmin) {
@@ -223,8 +230,8 @@ export const markMessagesAsRead = async (user, bookingId) => {
     throw err;
   }
 
-  const isCustomer = booking.customer.toString() === user._id.toString();
-  const isCaregiver = booking.caregiverUser.toString() === user._id.toString();
+  const isCustomer = Boolean(booking.customer && booking.customer.toString() === user._id.toString());
+  const isCaregiver = Boolean(booking.caregiverUser && booking.caregiverUser.toString() === user._id.toString());
   const isAdmin = user.role === 'admin';
 
   if (!isCustomer && !isCaregiver && !isAdmin) {

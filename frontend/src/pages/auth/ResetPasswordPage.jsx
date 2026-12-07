@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { motion } from 'framer-motion'
 import { toast } from 'sonner'
-import { ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, ShieldCheck } from 'lucide-react'
+import { AlertCircle, ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, ShieldCheck } from 'lucide-react'
 import { useDocumentTitle } from '@/hooks/useUi'
-import { useAuth } from '@/context/AuthContext'
+import { authService } from '@/services'
 import { FormField, Input } from '@/components/forms/FormField'
 import { Button } from '@/components/common/Button'
 import { Card, CardBody } from '@/components/common/Card'
@@ -25,12 +25,12 @@ const STRENGTH_TONES = ['bg-danger-500', 'bg-danger-500', 'bg-warning-400', 'bg-
 export function ResetPasswordPage() {
   useDocumentTitle('Set a new password')
   const navigate = useNavigate()
-  const location = useLocation()
-  const { updateProfile } = useAuth()
+  const [searchParams] = useSearchParams()
 
-  const email = location.state?.email || ''
+  const token = (searchParams.get('token') || '').trim()
   const [show, setShow] = useState(false)
   const [done, setDone] = useState(false)
+  const [submitError, setSubmitError] = useState('')
 
   const {
     register,
@@ -43,9 +43,14 @@ export function ResetPasswordPage() {
   const score = strength(password)
 
   const onSubmit = async ({ password: next }) => {
-    await new Promise((resolve) => setTimeout(resolve, 650))
-    // Frontend demo: the new password is kept only in this browser's session.
-    updateProfile({ password: next })
+    setSubmitError('')
+    const result = await authService.resetPassword({ token, password: next })
+    if (!result?.ok) {
+      const msg = result?.message || 'This reset link is invalid or has expired.'
+      setSubmitError(msg)
+      toast.error(msg)
+      return
+    }
     setDone(true)
     toast.success('Password updated', { description: 'Sign in with your new password.' })
     setTimeout(() => navigate('/login', { replace: true }), 1800)
@@ -71,21 +76,56 @@ export function ResetPasswordPage() {
     )
   }
 
+  if (!token) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-wide text-primary-700">Account recovery</p>
+          <h1 className="mt-1 font-display text-2xl font-extrabold text-ink">Reset link required</h1>
+        </div>
+        <Card>
+          <CardBody className="space-y-4 text-center">
+            <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-warning-50 text-warning-600">
+              <AlertCircle className="h-6 w-6" />
+            </span>
+            <p className="text-sm leading-relaxed text-muted">
+              Open the password reset link sent to your email address, or request a new link to continue.
+            </p>
+            <div className="space-y-2.5 pt-2">
+              <Button to="/forgot-password" size="lg" className="w-full">
+                Request a reset link
+              </Button>
+              <Button to="/login" variant="ghost" icon={ArrowLeft} className="w-full">
+                Back to sign in
+              </Button>
+            </div>
+          </CardBody>
+        </Card>
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-6">
       <div>
         <p className="text-[11px] font-bold uppercase tracking-wide text-primary-700">Account recovery</p>
         <h1 className="mt-1 font-display text-2xl font-extrabold text-ink">Set a new password</h1>
         <p className="mt-1.5 text-sm text-muted">
-          {email ? (
-            <>
-              Resetting the password for <span className="font-semibold text-ink">{email}</span>.
-            </>
-          ) : (
-            'Choose a password you have not used before.'
-          )}
+          Choose a strong password you have not used before.
         </p>
       </div>
+
+      {submitError ? (
+        <div className="flex items-start gap-2.5 rounded-xl border border-danger-200 bg-danger-50 px-3.5 py-3 text-xs leading-relaxed text-danger-800">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger-600" />
+          <div>
+            <p className="font-semibold">{submitError}</p>
+            <Link to="/forgot-password" className="mt-1 inline-block font-semibold text-primary-700 hover:underline">
+              Request a new reset link
+            </Link>
+          </div>
+        </div>
+      ) : null}
 
       <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
         <FormField
@@ -93,7 +133,7 @@ export function ResetPasswordPage() {
           htmlFor="reset-password"
           required
           error={errors.password?.message}
-          hint="At least 8 characters, with a number"
+          hint="At least 8 characters"
         >
           <div className="relative">
             <Input
@@ -152,7 +192,7 @@ export function ResetPasswordPage() {
 
         <p className="flex items-start gap-2 rounded-xl bg-mint-50 px-3.5 py-3 text-xs leading-relaxed text-primary-900">
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary-700" />
-          Password resets require verified credentials. Check your registered contact for confirmation.
+          Reset links expire after 15 minutes and become invalid once your password is updated.
         </p>
       </form>
 

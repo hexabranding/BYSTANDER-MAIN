@@ -5,6 +5,7 @@ import { PublicLayout } from '@/layouts/PublicLayout'
 import { AuthLayout } from '@/layouts/AuthLayout'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { ProtectedRoute } from '@/components/common/ProtectedRoute'
+import { GuestOnlyRoute } from '@/components/common/GuestOnlyRoute'
 import { CaregiverVerifiedRoute } from '@/components/common/CaregiverVerifiedRoute'
 import { CUSTOMER_NAV, CAREGIVER_NAV, ADMIN_NAV, AMBULANCE_NAV } from '@/routes/nav'
 import { PageLoader } from '@/components/common/States'
@@ -126,13 +127,15 @@ export function AppRoutes() {
         </Route>
 
         <Route element={<AuthLayout />}>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/admin/login" element={<LoginPage adminOnly />} />
-          <Route path="/register" element={<RegisterPage />} />
-          <Route path="/register/customer" element={<RegisterCustomerPage />} />
-          <Route path="/register/caregiver" element={<RegisterCaregiverPage />} />
-          <Route path="/register/ambulance" element={<RegisterAmbulancePage />} />
-          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route element={<GuestOnlyRoute />}>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/admin/login" element={<LoginPage adminOnly />} />
+            <Route path="/register" element={<RegisterPage />} />
+            <Route path="/register/customer" element={<RegisterCustomerPage />} />
+            <Route path="/register/caregiver" element={<RegisterCaregiverPage />} />
+            <Route path="/register/ambulance" element={<RegisterAmbulancePage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          </Route>
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/verify-otp" element={<VerifyOtpPage />} />
         </Route>

@@ -20,6 +20,17 @@ const SOUND_CONFIG = {
 const audioCache = {}
 let lastPlayTimestamp = 0
 let audioUnlocked = false
+let sharedAudioCtx = null
+
+function getSharedAudioContext() {
+  if (typeof window === 'undefined') return null
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext
+  if (!AudioContextClass) return null
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+    sharedAudioCtx = new AudioContextClass()
+  }
+  return sharedAudioCtx
+}
 
 /**
  * Determine whether a booking payload represents an urgent dispatch request.
@@ -65,9 +76,11 @@ function getAudioElement(type = 'normal') {
 function playSynthesizedChime(urgent = false) {
   if (typeof window === 'undefined') return
   try {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext
-    if (!AudioContextClass) return
-    const ctx = new AudioContextClass()
+    const ctx = getSharedAudioContext()
+    if (!ctx) return
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {})
+    }
 
     const playTone = (freq, startTime, duration, peakGain = 0.25) => {
       const osc = ctx.createOscillator()
@@ -106,17 +119,14 @@ function playSynthesizedChime(urgent = false) {
       playTone(587.33, now, 0.25)
       playTone(880.0, now + 0.18, 0.45)
     }
-
-    setTimeout(() => {
-      ctx.close().catch(() => {})
-    }, urgent ? 2000 : 1200)
   } catch (err) {
     console.warn('[Audio] Synthesizer fallback error:', err)
   }
 }
 
 /**
- * Prime and unlock audio playback on first user gesture to comply with browser autoplay policies.
+ * Prime audio playback silently on first user gesture to comply with browser autoplay policies.
+ * Never calls .play() on the alert audio files so reload / first click is guaranteed silent.
  */
 export function initAudioUnlock() {
   if (typeof window === 'undefined' || audioUnlocked) return
@@ -125,37 +135,22 @@ export function initAudioUnlock() {
     if (audioUnlocked) return
     audioUnlocked = true
 
-    for (const type of Object.keys(SOUND_CONFIG)) {
-      const audio = getAudioElement(type)
-      if (audio) {
-        // Keep muted and zero-volume while priming browser autoplay so reload/first-click is completely silent
-        audio.muted = true
-        audio.volume = 0
-        audio
-          .play()
-          .then(() => {
-            audio.pause()
-            audio.currentTime = 0
-            audio.muted = false
-            audio.volume = 1.0
-          })
-          .catch(() => {
-            audio.muted = false
-            audio.volume = 1.0
-          })
-      }
-    }
-
     try {
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext
-      if (AudioContextClass) {
-        const tempCtx = new AudioContextClass()
-        if (tempCtx.state === 'suspended') {
-          tempCtx.resume().catch(() => {})
+      const ctx = getSharedAudioContext()
+      if (ctx) {
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {})
         }
-        setTimeout(() => tempCtx.close().catch(() => {}), 800)
+        // Play a zero-amplitude 1-sample silent buffer to unlock Web Audio without sound
+        const silentBuffer = ctx.createBuffer(1, 1, 22050)
+        const source = ctx.createBufferSource()
+        source.buffer = silentBuffer
+        source.connect(ctx.destination)
+        source.start(0)
       }
-    } catch (_) {}
+    } catch {
+      // Ignore Web Audio unlock errors on restricted environments
+    }
 
     window.removeEventListener('click', unlock, true)
     window.removeEventListener('touchstart', unlock, true)

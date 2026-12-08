@@ -1324,11 +1324,11 @@ export function RegisterCaregiverPage() {
                 </Button>
               ) : null}
               {step < STEPS.length - 1 ? (
-                <Button type="button" onClick={goNext} iconRight={ArrowRight} className="flex-1">
+                <Button key="step-next" type="button" onClick={goNext} iconRight={ArrowRight} className="flex-1">
                   Continue
                 </Button>
               ) : (
-                <Button type="submit" loading={isSubmitting} iconRight={CheckCircle2} className="flex-1">
+                <Button key="step-submit" type="submit" loading={isSubmitting} iconRight={CheckCircle2} className="flex-1">
                   Submit application
                 </Button>
               )}

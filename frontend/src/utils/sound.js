@@ -128,15 +128,20 @@ export function initAudioUnlock() {
     for (const type of Object.keys(SOUND_CONFIG)) {
       const audio = getAudioElement(type)
       if (audio) {
-        // Play and immediately pause to establish user activation in browser
+        // Keep muted and zero-volume while priming browser autoplay so reload/first-click is completely silent
+        audio.muted = true
+        audio.volume = 0
         audio
           .play()
           .then(() => {
             audio.pause()
             audio.currentTime = 0
+            audio.muted = false
+            audio.volume = 1.0
           })
           .catch(() => {
-            // Normal if browser still requires further gesture
+            audio.muted = false
+            audio.volume = 1.0
           })
       }
     }
@@ -194,6 +199,7 @@ export async function playBroadcastSound({ force = false, urgent = false } = {})
 
   if (audio) {
     try {
+      audio.muted = false
       audio.currentTime = 0
       audio.volume = 1.0
       await audio.play()

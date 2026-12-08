@@ -18,6 +18,8 @@ on:
       - 'package-lock.json'
       - '.github/workflows/backend-ci-cd.yml'
 
+  workflow_dispatch:
+
 permissions:
   contents: read
 
@@ -80,10 +82,14 @@ jobs:
             "$EC2_USER@$EC2_HOST" \
             'set -e
              cd /var/www/BYSTANDER-MAIN
+             PREV_HEAD=$(git rev-parse HEAD)
              git fetch origin main
              git reset --hard origin/main
              cd backend
-             npm install --omit=dev --package-lock=false
+             if [ ! -d node_modules ] || ! git diff --quiet "$PREV_HEAD" HEAD -- backend/package.json backend/package-lock.json; then
+               pm2 stop bystander-api || true
+               NODE_OPTIONS="--max-old-space-size=384" npm install --omit=dev --no-audit --no-fund --prefer-offline --package-lock=false
+             fi
              pm2 restart bystander-api --update-env
              sleep 5
              curl --fail --silent --show-error http://127.0.0.1:5001/api/health'

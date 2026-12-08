@@ -16,10 +16,11 @@ export const getGoogleMapsApiKey = () => {
 };
 
 export const isGoogleMapsConfigured = () => {
-  const jsEnabled =
-    typeof import.meta !== 'undefined' &&
-    String(import.meta.env?.VITE_ENABLE_GOOGLE_MAPS_JS || '').toLowerCase() === 'true';
-  if (!jsEnabled) return false;
+  const jsFlag =
+    typeof import.meta !== 'undefined'
+      ? String(import.meta.env?.VITE_ENABLE_GOOGLE_MAPS_JS || '').toLowerCase()
+      : '';
+  if (jsFlag === 'false') return false;
   const key = getGoogleMapsApiKey();
   return Boolean(key && key.length > 10 && !key.includes('your_'));
 };

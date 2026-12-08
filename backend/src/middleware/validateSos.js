@@ -6,8 +6,10 @@ import mongoose from 'mongoose';
 export const validateRaiseSos = (req, res, next) => {
   const { bookingId, summary, priority, location } = req.body || {};
 
-  // 1. Validate bookingId
-  if (!bookingId || typeof bookingId !== 'string' || !mongoose.Types.ObjectId.isValid(bookingId.trim())) {
+  // 1. Validate bookingId ('other' is permitted for general non-booking SOS alerts)
+  const trimmedBookingId = typeof bookingId === 'string' ? bookingId.trim() : '';
+  const isGeneralOther = trimmedBookingId.toLowerCase() === 'other';
+  if (!trimmedBookingId || (!isGeneralOther && !mongoose.Types.ObjectId.isValid(trimmedBookingId))) {
     const err = new Error('A valid booking identifier (ObjectId) is required');
     err.statusCode = 400;
     err.name = 'ValidationError';
@@ -102,7 +104,7 @@ export const validateRaiseSos = (req, res, next) => {
   }
 
   req.sosData = {
-    bookingId: bookingId.trim(),
+    bookingId: isGeneralOther ? null : trimmedBookingId,
     summary: summary.trim(),
     priority: normalizedPriority,
     location: validatedLocation,

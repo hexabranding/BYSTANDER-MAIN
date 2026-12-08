@@ -893,8 +893,8 @@ export const adaptSosIncident = (raw) => {
     _id: id,
     incidentNumber,
     ref: incidentNumber,
-    bookingId: String(rawBooking?._id || raw.booking || ''),
-    serviceName: rawBooking?.serviceName || 'Care Engagement',
+    bookingId: String(rawBooking?._id || (typeof raw.booking === 'string' ? raw.booking : '') || ''),
+    serviceName: rawBooking?.serviceName || (raw.booking ? 'Care Engagement' : 'General / Other Emergency'),
     priority: raw.priority || 'Critical',
     status: raw.status || 'Open',
     summary: raw.summary || '',
@@ -904,11 +904,13 @@ export const adaptSosIncident = (raw) => {
     timeline,
     reportedAt: raw.createdAt || new Date().toISOString(),
     customer: raw.customer,
-    customerDetails: {
-      name: rawCustomer?.fullName || rawCustomer?.name || 'Customer',
-      phone: rawCustomer?.phone || null,
-      email: rawCustomer?.email || null,
-    },
+    customerDetails: rawCustomer
+      ? {
+          name: rawCustomer.fullName || rawCustomer.name || 'Customer',
+          phone: rawCustomer.phone || null,
+          email: rawCustomer.email || null,
+        }
+      : null,
     caregiver: rawCaregiverUser?.fullName || (raw.caregiver && typeof raw.caregiver === 'object' ? raw.caregiver.name : 'Assigned Caregiver'),
     caregiverDetails: rawCaregiverUser
       ? {

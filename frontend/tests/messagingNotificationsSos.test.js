@@ -276,6 +276,7 @@ describe('Step 12E — Messaging, Notifications & SOS Integration Tests', () => 
           )
         }
 
+        const isOther = String(body.bookingId || '').toLowerCase() === 'other'
         return new Response(
           JSON.stringify({
             success: true,
@@ -283,11 +284,11 @@ describe('Step 12E — Messaging, Notifications & SOS Integration Tests', () => 
             data: {
               _id: MOCK_SOS_ID,
               incidentNumber: 'SOS-20261019-84721',
-              booking: body.bookingId,
+              booking: isOther ? null : body.bookingId,
               raisedBy: { _id: MOCK_USER_ID, fullName: 'Priya Sharma' },
               raisedByRole: 'customer',
               customer: { _id: MOCK_USER_ID, fullName: 'Priya Sharma' },
-              caregiverUser: { _id: MOCK_CAREGIVER_USER_ID, fullName: 'Ananya Deshmukh' },
+              caregiverUser: isOther ? null : { _id: MOCK_CAREGIVER_USER_ID, fullName: 'Ananya Deshmukh' },
               priority: body.priority || 'Critical',
               status: 'Open',
               location: body.location || { isAvailable: false, label: 'Location not shared' },
@@ -586,5 +587,18 @@ describe('Step 12E — Messaging, Notifications & SOS Integration Tests', () => 
       notes: 'Patient stabilized',
     })
     assert.equal(updated.id, MOCK_SOS_ID)
+  })
+
+  it('14. Supports General / Other SOS without a booking ObjectId', async () => {
+    const res = await raiseSos({
+      bookingId: 'other',
+      summary: 'Need immediate medical escalation outside a booking',
+      priority: 'Critical',
+      location: { isAvailable: false, label: 'Location not shared' },
+    })
+
+    assert.equal(res.bookingId, '')
+    assert.equal(res.serviceName, 'General / Other Emergency')
+    assert.equal(res.bookingDetails, null)
   })
 })

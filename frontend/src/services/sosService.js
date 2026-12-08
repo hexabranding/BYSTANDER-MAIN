@@ -26,8 +26,10 @@ export const raiseSos = async (payload) => {
   }
 
   const { bookingId, summary, priority = 'Critical', location } = payload
+  const normalizedBookingId = typeof bookingId === 'string' ? bookingId.trim() : ''
+  const isGeneralOther = normalizedBookingId.toLowerCase() === 'other'
 
-  if (!bookingId || !isMongoObjectId(bookingId)) {
+  if (!normalizedBookingId || (!isGeneralOther && !isMongoObjectId(normalizedBookingId))) {
     throw new Error('A valid booking identifier (ObjectId) is required to raise an SOS')
   }
 
@@ -73,7 +75,7 @@ export const raiseSos = async (payload) => {
   }
 
   const response = await apiClient.post('/sos', {
-    bookingId: bookingId.trim(),
+    bookingId: isGeneralOther ? 'other' : normalizedBookingId,
     summary: trimmedSummary,
     priority,
     location: sanitizedLocation,

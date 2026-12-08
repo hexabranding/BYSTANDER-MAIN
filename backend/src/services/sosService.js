@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { SosIncident, Booking, CustomerProfile, User } from '../models/index.js';
+import { SosIncident, Booking, CustomerProfile, CaregiverProfile, User } from '../models/index.js';
 import { generateIncidentNumber } from '../models/SosIncident.js';
 import { safeDispatchNotification } from './notificationService.js';
 import { getIO } from '../socket.js';
@@ -81,53 +81,91 @@ const notifySosParticipants = async (incident, { type, title, message, idempoten
 };
 
 /**
- * Raise a high-priority SOS emergency incident for an authorized booking engagement.
+ * Raise a high-priority SOS emergency incident (either booking-linked or general 'Other').
  */
 export const raiseSos = async (user, sosData) => {
   const { bookingId, summary, priority, location } = sosData;
 
-  if (!mongoose.Types.ObjectId.isValid(bookingId)) {
-    const err = new Error('Invalid booking identifier');
-    err.statusCode = 400;
-    err.name = 'ValidationError';
-    throw err;
+  let booking = null;
+  let customerId = null;
+  let caregiverId = null;
+  let caregiverUserId = null;
+  let notifyRecipient = null;
+  let registeredContact = null;
+
+  if (bookingId !== null && bookingId !== undefined && String(bookingId).toLowerCase() !== 'other') {
+    if (!mongoose.Types.ObjectId.isValid(bookingId)) {
+      const err = new Error('Invalid booking identifier');
+      err.statusCode = 400;
+      err.name = 'ValidationError';
+      throw err;
+    }
+
+    // 1. Fetch booking to verify existence and participant links
+    booking = await Booking.findById(bookingId);
+    if (!booking) {
+      const err = new Error('Booking not found');
+      err.statusCode = 404;
+      err.name = 'NotFoundError';
+      throw err;
+    }
+
+    // 2. Lifecycle precondition: Cannot raise an SOS for cancelled or rejected bookings
+    if (booking.status === 'cancelled' || booking.status === 'rejected') {
+      const err = new Error(
+        `Cannot raise an SOS for a booking with status '${booking.status}'. SOS can only be raised for confirmed, in-progress, or active care engagements.`,
+      );
+      err.statusCode = 400;
+      err.name = 'ValidationError';
+      throw err;
+    }
+
+    // 3. Object-level participant authorization check (supports unassigned broadcast bookings too)
+    const isCustomer = booking.customer?.toString() === user._id.toString();
+    const isCaregiver = Boolean(booking.caregiverUser) && booking.caregiverUser.toString() === user._id.toString();
+    const isAdmin = user.role === 'admin';
+
+    if (!isCustomer && !isCaregiver && !isAdmin) {
+      const err = new Error('You are not authorized to raise an SOS for this booking');
+      err.statusCode = 403;
+      err.name = 'ForbiddenError';
+      throw err;
+    }
+
+    customerId = booking.customer;
+    caregiverId = booking.caregiver || null;
+    caregiverUserId = booking.caregiverUser || null;
+    notifyRecipient = isCustomer ? booking.caregiverUser : booking.customer;
+
+    // 4. Retrieve emergency contact from CustomerProfile if available
+    const customerProfile = await CustomerProfile.findOne({ user: booking.customer });
+    registeredContact = customerProfile?.emergencyContact;
+  } else {
+    // General ('Other') SOS alert not tied to a specific booking
+    if (!['customer', 'caregiver', 'admin'].includes(user.role)) {
+      const err = new Error('You are not authorized to raise an SOS alert');
+      err.statusCode = 403;
+      err.name = 'ForbiddenError';
+      throw err;
+    }
+
+    if (user.role === 'customer') {
+      customerId = user._id;
+      const customerProfile = await CustomerProfile.findOne({ user: user._id }).catch(() => null);
+      registeredContact = customerProfile?.emergencyContact;
+    } else if (user.role === 'caregiver') {
+      caregiverUserId = user._id;
+      const canQueryCg =
+        !(process.env.NODE_ENV === 'test' && mongoose.connection.readyState === 0 && CaregiverProfile.findOne === mongoose.Model.findOne);
+      const cgProfile = canQueryCg
+        ? await CaregiverProfile.findOne({ user: user._id }).catch(() => null)
+        : null;
+      caregiverId = cgProfile?._id || null;
+      registeredContact = cgProfile?.emergencyContact || null;
+    }
   }
 
-  // 1. Fetch booking to verify existence and participant links
-  const booking = await Booking.findById(bookingId);
-  if (!booking) {
-    const err = new Error('Booking not found');
-    err.statusCode = 404;
-    err.name = 'NotFoundError';
-    throw err;
-  }
-
-  // 2. Lifecycle precondition: Cannot raise an SOS for cancelled or rejected bookings
-  if (booking.status === 'cancelled' || booking.status === 'rejected') {
-    const err = new Error(
-      `Cannot raise an SOS for a booking with status '${booking.status}'. SOS can only be raised for confirmed, in-progress, or active care engagements.`,
-    );
-    err.statusCode = 400;
-    err.name = 'ValidationError';
-    throw err;
-  }
-
-  // 3. Object-level participant authorization check (supports unassigned broadcast bookings too)
-  const isCustomer = booking.customer?.toString() === user._id.toString();
-  const isCaregiver = Boolean(booking.caregiverUser) && booking.caregiverUser.toString() === user._id.toString();
-  const isAdmin = user.role === 'admin';
-
-  if (!isCustomer && !isCaregiver && !isAdmin) {
-    const err = new Error('You are not authorized to raise an SOS for this booking');
-    err.statusCode = 403;
-    err.name = 'ForbiddenError';
-    throw err;
-  }
-
-  // 4. Retrieve emergency contact from CustomerProfile if available
-  const customerProfile = await CustomerProfile.findOne({ user: booking.customer });
-  const registeredContact = customerProfile?.emergencyContact;
-
+  const contactLabel = user.role === 'caregiver' ? 'caretaker profile' : 'customer profile';
   const emergencyNotification = {
     status: 'not_configured',
     attempted: false,
@@ -137,7 +175,7 @@ export const raiseSos = async (user, sosData) => {
     contactPhone: registeredContact?.phone || null,
     notes: registeredContact?.phone
       ? 'Emergency contact identified. Automated SMS/Telephony emergency dispatch provider is not configured in this environment.'
-      : 'No emergency contact registered in customer profile. Automated dispatch is not configured.',
+      : `No emergency contact registered in ${contactLabel}. Automated dispatch is not configured.`,
   };
 
   // 5. Build initial timeline event
@@ -162,12 +200,12 @@ export const raiseSos = async (user, sosData) => {
       const incidentNumber = generateIncidentNumber();
       incident = await SosIncident.create({
         incidentNumber,
-        booking: booking._id,
+        booking: booking ? booking._id : null,
         raisedBy: user._id,
         raisedByRole: user.role,
-        customer: booking.customer,
-        caregiver: booking.caregiver || null,
-        caregiverUser: booking.caregiverUser || null,
+        customer: customerId,
+        caregiver: caregiverId,
+        caregiverUser: caregiverUserId,
         priority: priority || 'Critical',
         status: 'Open',
         location: location || { isAvailable: false },
@@ -185,8 +223,7 @@ export const raiseSos = async (user, sosData) => {
   }
 
   // 7. Fail-safe notification to counterpart participant (if assigned) & Operations Desk admins
-  const notifyRecipient = isCustomer ? booking.caregiverUser : booking.customer;
-  if (notifyRecipient) {
+  if (booking && notifyRecipient) {
     await safeDispatchNotification({
       recipient: notifyRecipient,
       type: 'sos_raised',
@@ -208,6 +245,10 @@ export const raiseSos = async (user, sosData) => {
   if (canQueryAdmins) {
     try {
       const admins = await User.find({ role: 'admin', status: 'active' }).select('_id');
+      const actorLabel = user.role === 'caregiver' ? 'Caretaker' : 'Customer';
+      const contextLabel = booking
+        ? `for booking #${booking._id.toString().slice(-6)}`
+        : '(General / Other SOS)';
       await Promise.all(
         (admins || [])
           .filter((adm) => adm?._id && adm._id.toString() !== user._id.toString())
@@ -216,9 +257,9 @@ export const raiseSos = async (user, sosData) => {
               recipient: adm._id,
               type: 'sos_raised',
               title: `🚨 SOS Alert (${incident.incidentNumber})`,
-              message: `${user.role === 'caregiver' ? 'Caretaker' : 'Customer'} raised an SOS for booking #${booking._id.toString().slice(-6)}: ${summary.slice(0, 100)}`,
+              message: `${actorLabel} raised an SOS ${contextLabel}: ${summary.slice(0, 100)}`,
               metadata: {
-                bookingId: booking._id,
+                bookingId: booking ? booking._id : null,
                 sosIncidentId: incident._id,
                 incidentNumber: incident.incidentNumber,
                 priority: incident.priority,
@@ -329,11 +370,12 @@ export const getSosById = async (user, incidentId) => {
   }
 
   // Object-level authorization check
-  const isCustomer = incident.customer?._id?.toString() === user._id.toString();
+  const isCustomer = Boolean(incident.customer?._id) && incident.customer._id.toString() === user._id.toString();
   const isCaregiver = Boolean(incident.caregiverUser?._id) && incident.caregiverUser._id.toString() === user._id.toString();
+  const isReporter = Boolean(incident.raisedBy) && (incident.raisedBy._id?.toString() || incident.raisedBy.toString()) === user._id.toString();
   const isAdmin = user.role === 'admin';
 
-  if (!isCustomer && !isCaregiver && !isAdmin) {
+  if (!isCustomer && !isCaregiver && !isReporter && !isAdmin) {
     const err = new Error('You are not authorized to view this SOS incident');
     err.statusCode = 403;
     err.name = 'ForbiddenError';
@@ -435,11 +477,12 @@ export const addTimelineNote = async (user, incidentId, timelineData) => {
   }
 
   // Participant authorization
-  const isCustomer = incident.customer?.toString() === user._id.toString();
-  const isCaregiver = Boolean(incident.caregiverUser) && incident.caregiverUser.toString() === user._id.toString();
+  const isCustomer = Boolean(incident.customer) && (incident.customer._id?.toString() || incident.customer.toString()) === user._id.toString();
+  const isCaregiver = Boolean(incident.caregiverUser) && (incident.caregiverUser._id?.toString() || incident.caregiverUser.toString()) === user._id.toString();
+  const isReporter = Boolean(incident.raisedBy) && (incident.raisedBy._id?.toString() || incident.raisedBy.toString()) === user._id.toString();
   const isAdmin = user.role === 'admin';
 
-  if (!isCustomer && !isCaregiver && !isAdmin) {
+  if (!isCustomer && !isCaregiver && !isReporter && !isAdmin) {
     const err = new Error('You are not authorized to update this SOS incident');
     err.statusCode = 403;
     err.name = 'ForbiddenError';

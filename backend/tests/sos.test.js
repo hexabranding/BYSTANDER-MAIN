@@ -1036,3 +1036,64 @@ test('Step 10A - 13: validateRaiseSos ignores null GPS coords and raiseSos suppo
     SosIncident.create = originalCreateIncident;
   }
 });
+
+// -----------------------------------------------------------------------------
+// Test 14: General ("Other") SOS without a booking reference
+// -----------------------------------------------------------------------------
+test('Step 10A - 14: validateRaiseSos and raiseSos support Other general SOS without a booking', async () => {
+  const customerId = new mongoose.Types.ObjectId().toString();
+  const caregiverUserId = new mongoose.Types.ObjectId().toString();
+
+  const { req, res, next, getNextCalled, getNextError } = createMockReqRes({
+    body: {
+      bookingId: 'other',
+      summary: 'Need immediate emergency dispatch at home',
+      priority: 'Critical',
+    },
+  });
+  validateRaiseSos(req, res, next);
+  assert.equal(getNextCalled(), true);
+  assert.equal(getNextError(), null);
+  assert.equal(req.sosData.bookingId, null);
+
+  const originalFindOneCustomer = CustomerProfile.findOne;
+  const originalCreateIncident = SosIncident.create;
+  let capturedDoc = null;
+
+  try {
+    CustomerProfile.findOne = async () => ({
+      emergencyContact: { name: 'Ramesh', phone: '+919876543210', relation: 'Spouse' },
+    });
+    SosIncident.create = async (doc) => {
+      capturedDoc = doc;
+      return {
+        ...doc,
+        _id: new mongoose.Types.ObjectId(),
+        populate: async function () {
+          return this;
+        },
+      };
+    };
+
+    const custIncident = await sosService.raiseSos(
+      { _id: customerId, role: 'customer' },
+      { bookingId: null, summary: 'Need immediate emergency dispatch at home' },
+    );
+    assert.equal(capturedDoc.booking, null);
+    assert.equal(capturedDoc.customer, customerId);
+    assert.equal(capturedDoc.caregiverUser, null);
+    assert.equal(custIncident.status, 'Open');
+
+    const cgIncident = await sosService.raiseSos(
+      { _id: caregiverUserId, role: 'caregiver' },
+      { bookingId: null, summary: 'Road safety emergency during shift transit' },
+    );
+    assert.equal(capturedDoc.booking, null);
+    assert.equal(capturedDoc.customer, null);
+    assert.equal(capturedDoc.caregiverUser, caregiverUserId);
+    assert.equal(cgIncident.status, 'Open');
+  } finally {
+    CustomerProfile.findOne = originalFindOneCustomer;
+    SosIncident.create = originalCreateIncident;
+  }
+});

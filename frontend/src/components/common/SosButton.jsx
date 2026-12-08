@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   AlertCircle,
-  AlertTriangle,
   MapPin,
   Phone,
   RefreshCw,
@@ -86,7 +85,6 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
   const { sos: localSosList, createSos: localCreateSos } = useData()
 
   const [confirmOpen, setConfirmOpen] = useState(false)
-  const [noBookingOpen, setNoBookingOpen] = useState(false)
   const [statusOpen, setStatusOpen] = useState(false)
   const [sending, setSending] = useState(false)
   const [opening, setOpening] = useState(false)
@@ -207,12 +205,7 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
       }
 
       const { targetId } = await loadEligibleBookings()
-      if (!targetId || !isMongoObjectId(targetId)) {
-        setNoBookingOpen(true)
-        return
-      }
-
-      setResolvedBookingId(targetId)
+      setResolvedBookingId(targetId && isMongoObjectId(targetId) ? targetId : 'other')
       setEmergencyNote('')
       setConfirmOpen(true)
     } finally {
@@ -222,22 +215,28 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
 
   const handleTrigger = async (event) => {
     event?.preventDefault()
-    if (!resolvedBookingId || !isMongoObjectId(resolvedBookingId)) {
-      toast.error('Please select an active booking before raising an SOS alert.')
+    const isGeneralOther = resolvedBookingId === 'other'
+    if (!isGeneralOther && (!resolvedBookingId || !isMongoObjectId(resolvedBookingId))) {
+      toast.error('Please select an active booking or choose Other before raising an SOS alert.')
+      return
+    }
+
+    const customNote = emergencyNote.trim()
+    if (isGeneralOther && customNote.length < 5) {
+      toast.error('Please describe what is happening (at least 5 characters) when selecting Other.')
       return
     }
 
     setSending(true)
     try {
       const gpsLocation = await captureLocation()
-      const customNote = emergencyNote.trim()
       const summary =
         customNote.length >= 5
           ? customNote
           : `Emergency SOS raised by ${user?.name || user?.role || 'user'}. Urgent assistance requested.`
 
       const incident = await sosService.raiseSos({
-        bookingId: resolvedBookingId,
+        bookingId: isGeneralOther ? 'other' : resolvedBookingId,
         summary,
         priority: 'Critical',
         location: gpsLocation,
@@ -254,7 +253,7 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
       if (typeof localCreateSos === 'function') {
         localCreateSos({
           id: incident.incidentNumber,
-          bookingId: resolvedBookingId,
+          bookingId: isGeneralOther ? null : resolvedBookingId,
           raisedBy: user?.name || 'User',
           summary,
           location: gpsLocation,
@@ -362,7 +361,9 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
           <div className="flex items-start gap-3 rounded-xl border border-danger-200 bg-danger-50 p-3.5 text-danger-800">
             <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-danger-600" />
             <p className="min-w-0 flex-1 text-xs leading-relaxed">
-              This alerts our on-call operations desk, shares your current GPS location (if permitted), and logs a high-priority safety incident on your booking.
+              {resolvedBookingId === 'other'
+                ? 'This alerts our on-call operations desk, shares your current GPS location (if permitted), and logs a general high-priority safety incident.'
+                : 'This alerts our on-call operations desk, shares your current GPS location (if permitted), and logs a high-priority safety incident on your booking.'}
             </p>
           </div>
 
@@ -391,86 +392,45 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
             </div>
           ) : null}
 
-          {eligibleBookings.length > 0 ? (
-            <div>
-              <label htmlFor="sos-booking-select" className="block text-xs font-bold uppercase tracking-wider text-faint">
-                Active booking
-              </label>
-              <select
-                id="sos-booking-select"
-                value={resolvedBookingId}
-                onChange={(e) => setResolvedBookingId(e.target.value)}
-                className="mt-1.5 w-full min-w-0 max-w-full truncate rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm font-medium text-ink shadow-xs transition focus:border-danger-500 focus:ring-2 focus:ring-danger-500/15 focus:outline-none"
-              >
-                {eligibleBookings.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.shortId || formatShortId(b.id)} · {b.service} ({b.status} · {formatDate(b.date)})
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : null}
+          <div>
+            <label htmlFor="sos-booking-select" className="block text-xs font-bold uppercase tracking-wider text-faint">
+              Active booking
+            </label>
+            <select
+              id="sos-booking-select"
+              value={resolvedBookingId}
+              onChange={(e) => setResolvedBookingId(e.target.value)}
+              className="mt-1.5 w-full min-w-0 max-w-full truncate rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm font-medium text-ink shadow-xs transition focus:border-danger-500 focus:ring-2 focus:ring-danger-500/15 focus:outline-none"
+            >
+              {eligibleBookings.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.shortId || formatShortId(b.id)} · {b.service} ({b.status} · {formatDate(b.date)})
+                </option>
+              ))}
+              <option value="other">Other · General emergency (not linked to a booking)</option>
+            </select>
+          </div>
 
           <div>
             <label htmlFor="sos-emergency-note" className="block text-xs font-bold uppercase tracking-wider text-faint">
-              What is happening? (optional)
+              What is happening? {resolvedBookingId === 'other' ? '(required)' : '(optional)'}
             </label>
             <textarea
               id="sos-emergency-note"
               rows={3}
+              required={resolvedBookingId === 'other'}
               value={emergencyNote}
               onChange={(e) => setEmergencyNote(e.target.value)}
-              placeholder="e.g. Patient needs urgent medical support, caretaker unresponsive, or safety concern…"
+              placeholder={
+                resolvedBookingId === 'other'
+                  ? 'Describe the emergency situation (at least 5 characters)…'
+                  : 'e.g. Patient needs urgent medical support, caretaker unresponsive, or safety concern…'
+              }
               maxLength={500}
               className="mt-1.5 w-full min-w-0 rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm text-ink shadow-xs transition placeholder:text-faint focus:border-danger-500 focus:ring-2 focus:ring-danger-500/15 focus:outline-none"
             />
           </div>
         </form>
-      </Modal>
-
-      {/* Dialog when no active booking exists */}
-      <Modal
-        open={noBookingOpen}
-        onClose={() => setNoBookingOpen(false)}
-        title="Active booking required for SOS"
-        subtitle="SOS emergency alerts are linked to active care engagements"
-        size="md"
-        footer={
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="ghost" className="w-full sm:w-auto" onClick={() => setNoBookingOpen(false)}>
-              Understood
-            </Button>
-            <Button
-              variant="danger"
-              icon={Siren}
-              className="w-full sm:w-auto"
-              onClick={() => {
-                setNoBookingOpen(false)
-                navigate(user?.role === 'caregiver' ? '/caregiver/ambulances' : '/customer/ambulances')
-              }}
-            >
-              Call Local Ambulance
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-4 py-2">
-          <div className="flex items-start gap-3 rounded-xl border border-warning-200 bg-warning-50 p-4 text-warning-900">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning-700" />
-            <div className="text-sm">
-              <p className="font-bold">No active care booking found</p>
-              <p className="mt-1 leading-relaxed text-warning-800">
-                In-app SOS alerts require an active booking with an assigned caretaker so operations can identify the participants and location.
-              </p>
-            </div>
-          </div>
-          <div className="rounded-xl border border-line bg-slate-50 p-4 text-xs text-muted">
-            <p className="font-semibold text-ink">Need immediate emergency response?</p>
-            <p className="mt-1">
-              For life-threatening medical emergencies or immediate police assistance in India, please dial <strong>112</strong> directly or call a registered ambulance driver nearby.
-            </p>
-          </div>
-        </div>
       </Modal>
 
       {/* Incident Status Modal */}

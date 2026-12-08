@@ -65,7 +65,7 @@ const sosIncidentSchema = new mongoose.Schema(
     booking: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Booking',
-      required: [true, 'Booking reference is required'],
+      default: null,
       index: true,
     },
     raisedBy: {
@@ -83,7 +83,7 @@ const sosIncidentSchema = new mongoose.Schema(
     customer: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
-      required: [true, 'Customer reference is required'],
+      default: null,
       index: true,
     },
     caregiver: {

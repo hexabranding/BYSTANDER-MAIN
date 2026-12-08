@@ -412,7 +412,7 @@ export function DashboardPage() {
                   incident.location?.latitude && incident.location?.longitude
                     ? `${incident.location.latitude}, ${incident.location.longitude}`
                     : null
-                const cust = incident.customerDetails || {}
+                const cust = incident.customerDetails || incident.raisedByDetails || {}
                 const cg = incident.caregiverDetails
                 const bk = incident.bookingDetails
                 const ec = incident.emergencyContactNotification
@@ -442,11 +442,9 @@ export function DashboardPage() {
                           <span className="text-xs font-bold text-ink">
                             {incident.serviceName || 'Care Engagement'}
                           </span>
-                          {bk?.ref ? (
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-muted">
-                              {bk.ref}
-                            </span>
-                          ) : null}
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-muted">
+                            {bk?.ref || 'General SOS'}
+                          </span>
                           {incident.reportedAt ? (
                             <span className="text-xs text-muted">· {relativeTime(incident.reportedAt)}</span>
                           ) : null}
@@ -537,7 +535,12 @@ export function DashboardPage() {
                         <p className="text-muted">
                           Caretaker:{' '}
                           <strong className="text-ink">
-                            {cg?.name || (incident.caregiver && incident.caregiver !== 'Assigned Caregiver' ? incident.caregiver : 'Awaiting caretaker')}
+                            {cg?.name ||
+                              (incident.caregiver && incident.caregiver !== 'Assigned Caregiver'
+                                ? incident.caregiver
+                                : incident.bookingId
+                                  ? 'Awaiting caretaker'
+                                  : 'Not linked to a booking')}
                           </strong>
                           {cg?.phone ? ` · ${cg.phone}` : ''}
                         </p>
@@ -1161,7 +1164,9 @@ export function DashboardPage() {
         {selectedSos ? (
           <div className="space-y-4">
             <div className="rounded-xl border border-danger-200 bg-danger-50 p-4">
-              <p className="text-xs font-bold uppercase tracking-wider text-danger-700">Customer Emergency Message</p>
+              <p className="text-xs font-bold uppercase tracking-wider text-danger-700">
+                {selectedSos.userType || 'Customer'} Emergency Message
+              </p>
               <p className="mt-1 text-sm font-semibold text-ink">{selectedSos.summary}</p>
               <p className="mt-1 text-xs text-muted">
                 Raised by <strong>{selectedSos.raisedByDetails?.name || selectedSos.raisedBy || 'Customer'}</strong> ({selectedSos.userType || 'Customer'}) · {formatDateTime(selectedSos.reportedAt)} · Status: <strong>{selectedSos.status}</strong>
@@ -1170,8 +1175,10 @@ export function DashboardPage() {
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="rounded-xl border border-line bg-slate-50 p-3.5 text-xs space-y-1.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-faint">Customer & Emergency Contact</p>
-                <p className="text-sm font-bold text-ink">{selectedSos.customerDetails?.name || 'Customer'}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-faint">Reporter & Emergency Contact</p>
+                <p className="text-sm font-bold text-ink">
+                  {selectedSos.customerDetails?.name || selectedSos.raisedByDetails?.name || 'Customer'}
+                </p>
                 {(selectedSos.customerDetails?.phone || selectedSos.raisedByDetails?.phone) ? (
                   <p className="text-primary-700 font-semibold">
                     Phone:{' '}
@@ -1191,8 +1198,8 @@ export function DashboardPage() {
                 ) : (
                   <p className="text-muted">Phone: Not on file</p>
                 )}
-                {selectedSos.customerDetails?.email ? (
-                  <p className="text-muted">Email: {selectedSos.customerDetails.email}</p>
+                {(selectedSos.customerDetails?.email || selectedSos.raisedByDetails?.email) ? (
+                  <p className="text-muted">Email: {selectedSos.customerDetails?.email || selectedSos.raisedByDetails?.email}</p>
                 ) : null}
                 <div className="border-t border-line pt-1.5 text-muted">
                   <p className="font-semibold text-ink">Emergency Contact</p>
@@ -1229,7 +1236,7 @@ export function DashboardPage() {
               <div className="rounded-xl border border-line bg-slate-50 p-3.5 text-xs space-y-1.5">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-faint">Patient, Booking & Location</p>
                 <p className="font-bold text-ink">
-                  {selectedSos.bookingDetails?.ref || selectedSos.bookingId} · {selectedSos.serviceName}
+                  {selectedSos.bookingDetails?.ref || (selectedSos.bookingId ? formatShortId(selectedSos.bookingId) : 'General SOS')} · {selectedSos.serviceName}
                 </p>
                 {selectedSos.bookingDetails?.patientName ? (
                   <p className="text-ink">
@@ -1250,7 +1257,7 @@ export function DashboardPage() {
                 <p className="text-muted">
                   Caretaker:{' '}
                   <strong className="text-ink">
-                    {selectedSos.caregiverDetails?.name || 'Awaiting caretaker'}
+                    {selectedSos.caregiverDetails?.name || (selectedSos.bookingId ? 'Awaiting caretaker' : 'Not linked to a booking')}
                   </strong>
                   {selectedSos.caregiverDetails?.phone ? (
                     <>

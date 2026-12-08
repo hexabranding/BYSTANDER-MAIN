@@ -155,6 +155,7 @@ export function DashboardPage() {
     () =>
       myBookings.filter((b) => {
         if (b.status !== 'Pending') return false
+        if (b.isBroadcastExpired) return false
         const pref = b.preferredGender || 'Any'
         if (!pref || pref === 'Any') return true
         if (!caregiverGender) return true

@@ -458,7 +458,7 @@ export function JobDetailsPage() {
           </CardBody>
         </Card>
 
-        {job.status === 'Open' || job.status === 'Expired' ? (
+        {job.status === 'Open' ? (
           <div className="sticky bottom-4 z-10 flex flex-col gap-3 rounded-card border border-line bg-white/95 p-4 shadow-raised backdrop-blur sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm text-muted">
               <span className="font-semibold text-ink">{formatCurrency(job.payment)}</span> for {formatDuration(job.hours, { short: true })} ·{' '}

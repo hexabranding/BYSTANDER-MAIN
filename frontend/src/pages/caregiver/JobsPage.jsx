@@ -195,6 +195,8 @@ export function JobsPage() {
       .map((b) => adaptBookingToJob(b, myUserId))
       .filter((job) => !dismissedJobIds.includes(String(job.id)))
       .filter((job) => {
+        // Hide expired 1-hour broadcast jobs automatically instead of keeping them around
+        if (job.status === 'Expired') return false
         // Confirmed / Declined / History jobs should remain visible in their tabs
         if (job.status !== 'Open') return true
         // 1-Hour Broadcast Expiry Check: If broadcast expired, hide from Open jobs!
@@ -259,7 +261,6 @@ export function JobsPage() {
   const counts = useMemo(
     () => ({
       open: myJobs.filter((j) => j.status === 'Open').length,
-      expired: myJobs.filter((j) => j.status === 'Expired').length,
       accepted: myJobs.filter((j) => j.status === 'Accepted').length,
       declined: myJobs.filter((j) => j.status === 'Declined').length,
       all: myJobs.length,
@@ -414,7 +415,6 @@ export function JobsPage() {
       <Tabs
         tabs={[
           { id: 'open', label: 'Open', count: counts.open },
-          { id: 'expired', label: 'After 1 Hr', count: counts.expired },
           { id: 'accepted', label: 'Accepted', count: counts.accepted },
           { id: 'declined', label: 'Declined', count: counts.declined },
           { id: 'all', label: 'All', count: counts.all },
@@ -695,7 +695,7 @@ export function JobsPage() {
                     <Button variant="ghost" size="xs" to={`/caregiver/jobs/${job.id}`}>
                       Details
                     </Button>
-                    {job.status === 'Open' || job.status === 'Expired' ? (
+                    {job.status === 'Open' ? (
                       hasApplied ? (
                         <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800">
                           Offer Sent · Awaiting Customer Decision

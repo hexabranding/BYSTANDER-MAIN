@@ -668,22 +668,11 @@ export const getBookings = async (user, query = {}) => {
         declinedByCaregivers: user._id,
       };
 
-      const expiredBroadcastQuery = {
-        caregiver: null,
-        status: { $in: ['pending', 'expired'] },
-        broadcastExpiresAt: { $lte: new Date() },
-        endDateTime: { $gt: new Date() },
-        declinedByCaregivers: { $ne: user._id },
-        preferredGender: { $in: genderMatch },
-      };
-
       if (status === 'pending') {
         filter.$or = [
           { caregiverUser: user._id, status: 'pending' },
           openBroadcastQuery,
         ];
-      } else if (status === 'expired') {
-        filter.$or = [expiredBroadcastQuery];
       } else if (status === 'rejected' || status === 'declined') {
         filter.$or = [
           { caregiverUser: user._id, status: 'rejected' },
@@ -696,7 +685,6 @@ export const getBookings = async (user, query = {}) => {
         filter.$or = [
           { caregiverUser: user._id },
           openBroadcastQuery,
-          expiredBroadcastQuery,
           declinedBroadcastQuery,
         ];
       }
@@ -952,13 +940,7 @@ export const acceptBooking = async (user, bookingId) => {
     }
 
     // 2. State machine transition check
-    // Direct bookings require 'pending'; unclaimed broadcast bookings can also be claimed after 1h if shift hasn't ended
-    const isUnclaimedBroadcast = !booking.caregiver;
-    const isClaimableBroadcastStatus =
-      isUnclaimedBroadcast &&
-      (booking.status === 'pending' || (booking.status === 'expired' && booking.endDateTime > new Date()));
-
-    if (booking.status !== 'pending' && !isClaimableBroadcastStatus) {
+    if (booking.status !== 'pending') {
       const err = new Error(
         `Cannot accept booking with status '${booking.status}'. Only pending requests can be accepted.`,
       );
@@ -1103,15 +1085,12 @@ export const acceptBooking = async (user, bookingId) => {
     }
 
     // Case B: On-Demand Broadcast Booking -> Multi-Caregiver Acceptance / Bidding Model
-    // Allow applications during the 1-hour broadcast OR from the "After 1 Hr (Unclaimed)" feed before shift end
-    if (booking.status === 'expired' && (!booking.endDateTime || new Date(booking.endDateTime) <= new Date())) {
-      const err = new Error('This booking shift window has already ended.');
+    // 0. Broadcast Expiration Check (1-Hour Acceptance Window)
+    if (booking.broadcastExpiresAt && new Date() > new Date(booking.broadcastExpiresAt)) {
+      const err = new Error('This broadcast request has expired (1-hour window elapsed).');
       err.statusCode = 400;
       err.name = 'ValidationError';
       throw err;
-    }
-    if (booking.status === 'expired') {
-      booking.status = 'pending';
     }
 
     // 1. Gender Requirement Check

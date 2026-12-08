@@ -12,7 +12,17 @@ const sizes = {
   full: 'max-w-[min(96vw,72rem)]',
 }
 
-export function Modal({ open, onClose, title, subtitle, size = 'md', children, footer, hideClose = false }) {
+export function Modal({
+  open,
+  onClose,
+  title,
+  subtitle,
+  size = 'md',
+  children,
+  footer,
+  hideClose = false,
+  overlayClassName = 'z-50',
+}) {
   useLockBodyScroll(open)
 
   useEffect(() => {
@@ -25,7 +35,7 @@ export function Modal({ open, onClose, title, subtitle, size = 'md', children, f
   return (
     <AnimatePresence mode="wait">
       {open ? (
-        <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
+        <div className={cn('fixed inset-0 flex items-end justify-center p-0 sm:items-center sm:p-4', overlayClassName)}>
             <motion.div
               className="fixed inset-0 bg-[#0B1F2C]/50"
               initial={{ opacity: 0 }}

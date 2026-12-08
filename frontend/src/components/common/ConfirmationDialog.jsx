@@ -13,6 +13,7 @@ export function ConfirmationDialog({
   cancelLabel = 'Cancel',
   tone = 'danger',
   loading = false,
+  overlayClassName = 'z-[60]',
 }) {
   const toneClass =
     tone === 'danger'
@@ -22,7 +23,7 @@ export function ConfirmationDialog({
         : 'bg-primary-700 hover:bg-primary-800'
 
   return (
-    <Modal open={open} onClose={onClose} title={title} size="sm" hideClose>
+    <Modal open={open} onClose={onClose} title={title} size="sm" hideClose overlayClassName={overlayClassName}>
       <div className="flex gap-4">
         <span
           className={cn(

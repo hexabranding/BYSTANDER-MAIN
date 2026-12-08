@@ -1120,10 +1120,65 @@ export function VerificationsPage() {
         {record && detailProps ? <DetailPanel {...detailProps} /> : null}
       </Modal>
 
-      {/* Unified Reject Modal with quick presets */}
+      <Modal
+        open={Boolean(previewDoc)}
+        onClose={() => setPreviewDoc(null)}
+        title={previewDoc ? previewDoc.type : 'Document preview'}
+        subtitle={record ? `${record.name} · Official document verification dossier` : ''}
+        size="lg"
+        footer={
+          <div className="flex flex-wrap items-center justify-between gap-3 w-full">
+            <div className="flex items-center gap-2">
+              <StatusBadge status={previewDoc?.status} size="sm" />
+              {previewDoc?.fileUrl && (
+                <a
+                  href={previewDoc.fileUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-primary-700 hover:text-primary-800 hover:underline"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open in New Tab
+                </a>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="dangerGhost"
+                size="sm"
+                icon={XCircle}
+                onClick={() => openRejectDocument(previewDoc)}
+                disabled={previewDoc?.status === 'Rejected'}
+              >
+                Reject Document
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={Check}
+                onClick={() => {
+                  const doc = previewDoc
+                  setConfirmPrompt({ kind: 'approveDocument', doc })
+                }}
+                disabled={previewDoc?.status === 'Verified'}
+              >
+                Approve Document
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setPreviewDoc(null)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        {previewDoc && record ? <DocumentPreview record={record} doc={previewDoc} /> : null}
+      </Modal>
+
+      {/* Unified Reject Modal with quick presets (stacks above preview modal) */}
       <Modal
         open={Boolean(rejectModal)}
         onClose={() => !isRejecting && setRejectModal(null)}
+        overlayClassName="z-[60]"
         title={
           rejectModal?.kind === 'application'
             ? `Reject Application: ${record?.name || 'Applicant'}`
@@ -1214,60 +1269,6 @@ export function VerificationsPage() {
         message={dialogMessage}
         confirmLabel={dialogLabel}
       />
-
-      <Modal
-        open={Boolean(previewDoc)}
-        onClose={() => setPreviewDoc(null)}
-        title={previewDoc ? previewDoc.type : 'Document preview'}
-        subtitle={record ? `${record.name} · Official document verification dossier` : ''}
-        size="lg"
-        footer={
-          <div className="flex flex-wrap items-center justify-between gap-3 w-full">
-            <div className="flex items-center gap-2">
-              <StatusBadge status={previewDoc?.status} size="sm" />
-              {previewDoc?.fileUrl && (
-                <a
-                  href={previewDoc.fileUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-primary-700 hover:text-primary-800 hover:underline"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  Open in New Tab
-                </a>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="dangerGhost"
-                size="sm"
-                icon={XCircle}
-                onClick={() => openRejectDocument(previewDoc)}
-                disabled={previewDoc?.status === 'Rejected'}
-              >
-                Reject Document
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={Check}
-                onClick={() => {
-                  const doc = previewDoc
-                  setConfirmPrompt({ kind: 'approveDocument', doc })
-                }}
-                disabled={previewDoc?.status === 'Verified'}
-              >
-                Approve Document
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => setPreviewDoc(null)}>
-                Close
-              </Button>
-            </div>
-          </div>
-        }
-      >
-        {previewDoc && record ? <DocumentPreview record={record} doc={previewDoc} /> : null}
-      </Modal>
     </div>
   )
 }

@@ -25,6 +25,7 @@ import {
 } from '../src/services/adapters.js'
 import {
   groupBookingsIntoPersonThreads,
+  groupMessagesByLocalDate,
   mergeMessagesChronologically,
 } from '../src/utils/chatThreads.js'
 
@@ -689,5 +690,24 @@ describe('Step 12E — Messaging, Notifications & SOS Integration Tests', () => 
       merged.map((m) => m.id),
       ['m1', 'm2', 'm3'],
     )
+  })
+
+  it('17. Groups messages by local date with dynamic Today, Yesterday, and full date labels', () => {
+    const refNow = new Date(2026, 11, 9, 15, 0, 0).getTime()
+    const grouped = groupMessagesByLocalDate(
+      [
+        { id: 'old', at: new Date(2026, 11, 5, 9, 30, 0).toISOString(), text: 'Earlier' },
+        { id: 'y1', at: new Date(2026, 11, 8, 18, 0, 0).toISOString(), text: 'Yesterday' },
+        { id: 't1', at: new Date(2026, 11, 9, 10, 0, 0).toISOString(), text: 'Today 1' },
+        { id: 't2', at: new Date(2026, 11, 9, 12, 0, 0).toISOString(), text: 'Today 2' },
+      ],
+      refNow,
+    )
+
+    assert.equal(grouped.length, 3)
+    assert.equal(grouped[0].label, '5 December 2026')
+    assert.equal(grouped[1].label, 'Yesterday')
+    assert.equal(grouped[2].label, 'Today')
+    assert.equal(grouped[2].items.length, 2)
   })
 })

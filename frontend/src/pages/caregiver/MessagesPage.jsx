@@ -28,7 +28,7 @@ import {
   onTyping,
   onMessagesRead,
 } from '@/services'
-import { groupBookingsIntoPersonThreads, mergeMessagesChronologically } from '@/utils/chatThreads'
+import { groupBookingsIntoPersonThreads, groupMessagesByLocalDate, mergeMessagesChronologically } from '@/utils/chatThreads'
 
 export function MessagesPage() {
   useDocumentTitle('Messages')
@@ -45,6 +45,12 @@ export function MessagesPage() {
   const [threadMessages, setThreadMessages] = useState({})
   const [unreadMap, setUnreadMap] = useState({})
   const [partnerTyping, setPartnerTyping] = useState(false)
+  const [nowTick, setNowTick] = useState(() => Date.now())
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 60000)
+    return () => clearInterval(timer)
+  }, [])
 
   const currentUserId = String(user?._id || user?.id || 'guest')
   const storageKey = `bystander.deleted_chats_caregiver_${currentUserId}`
@@ -361,6 +367,8 @@ export function MessagesPage() {
     return threadMessages[active.id] || active.messages || []
   }, [active, threadMessages])
 
+  const groups = useMemo(() => groupMessagesByLocalDate(activeMessages, nowTick), [activeMessages, nowTick])
+
   useEffect(() => {
     const el = threadRef.current
     if (el) el.scrollTop = el.scrollHeight
@@ -476,7 +484,7 @@ export function MessagesPage() {
           />
         </Card>
       ) : (
-        <div className="grid gap-4 lg:h-[640px] lg:grid-cols-[340px_1fr]">
+        <div className="grid gap-4 lg:h-[min(74vh,46rem)] min-h-[26rem] lg:grid-cols-[340px_1fr]">
           <Card className={cn('overflow-hidden', showThread ? 'hidden lg:flex' : 'flex', 'flex-col')}>
             <div className="border-b border-line p-4">
               <SearchBar value={query} onChange={setQuery} placeholder="Search conversations…" size="sm" />
@@ -659,26 +667,38 @@ export function MessagesPage() {
                   </div>
                 ) : null}
 
-                <div ref={threadRef} className="thin-scrollbar flex-1 space-y-3 overflow-y-auto bg-slate-50/60 px-4 py-5 sm:px-5">
-                  {activeMessages.length ? (
-                    activeMessages.map((m) => (
-                      <div key={m.id} className={cn('flex', m.from === 'me' ? 'justify-end' : 'justify-start')}>
-                        <div className={cn('max-w-[85%] sm:max-w-[70%]', m.from === 'me' ? 'text-right' : 'text-left')}>
-                          <div
-                            className={cn(
-                              'rounded-2xl px-4 py-2.5 text-sm leading-relaxed',
-                              m.from === 'me'
-                                ? 'rounded-br-sm bg-primary-700 text-white'
-                                : 'rounded-bl-sm border border-line bg-white text-ink-soft shadow-card',
-                            )}
-                          >
-                            {m.text}
-                          </div>
-                          <p className="mt-1 px-1 text-[11px] text-faint">
-                            {formatTime(m.at)}
-                            {active.bookingCount > 1 && m.bookingRef ? ` · ${m.bookingRef}` : ''}
-                          </p>
+                <div ref={threadRef} className="thin-scrollbar flex-1 space-y-4 overflow-y-auto bg-slate-50/60 px-4 py-5 sm:px-5">
+                  {groups.length ? (
+                    groups.map((group) => (
+                      <div key={group.key} className="space-y-3">
+                        <div className="flex items-center gap-3">
+                          <span className="h-px flex-1 bg-line" />
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-faint">
+                            {group.label}
+                          </span>
+                          <span className="h-px flex-1 bg-line" />
                         </div>
+
+                        {group.items.map((m) => (
+                          <div key={m.id} className={cn('flex', m.from === 'me' ? 'justify-end' : 'justify-start')}>
+                            <div className={cn('max-w-[85%] sm:max-w-[70%]', m.from === 'me' ? 'text-right' : 'text-left')}>
+                              <div
+                                className={cn(
+                                  'rounded-2xl px-4 py-2.5 text-sm leading-relaxed',
+                                  m.from === 'me'
+                                    ? 'rounded-br-sm bg-primary-700 text-white'
+                                    : 'rounded-bl-sm border border-line bg-white text-ink-soft shadow-card',
+                                )}
+                              >
+                                {m.text}
+                              </div>
+                              <p className="mt-1 px-1 text-[11px] text-faint">
+                                {formatTime(m.at)}
+                                {active.bookingCount > 1 && m.bookingRef ? ` · ${m.bookingRef}` : ''}
+                              </p>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     ))
                   ) : (

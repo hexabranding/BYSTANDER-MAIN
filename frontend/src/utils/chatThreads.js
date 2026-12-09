@@ -1,3 +1,5 @@
+import { formatDate } from './format.js'
+
 const ALLOWED_CHAT_STATUSES = new Set(['Confirmed', 'In Progress', 'Completed'])
 const ACTIVE_CHAT_STATUSES = new Set(['Confirmed', 'In Progress'])
 const STATUS_PRIORITY = {
@@ -94,6 +96,56 @@ export function mergeMessagesChronologically(existing = [], incoming = []) {
   return Array.from(map.values()).sort(
     (a, b) => new Date(a.at || 0).getTime() - new Date(b.at || 0).getTime(),
   )
+}
+
+/**
+ * Returns a YYYY-MM-DD key in the user's local timezone.
+ */
+export function toLocalDateKey(input) {
+  if (!input) return 'unknown'
+  const date = new Date(input)
+  if (Number.isNaN(date.getTime())) return 'unknown'
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+/**
+ * Formats a local date key as WhatsApp-style Today / Yesterday / Full Date.
+ */
+export function formatChatDateLabel(dateKey, sampleTimestamp, referenceNow = Date.now()) {
+  const ref = new Date(referenceNow)
+  const todayKey = toLocalDateKey(ref)
+  const yesterdayRef = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() - 1)
+  const yesterdayKey = toLocalDateKey(yesterdayRef)
+
+  if (dateKey === todayKey) return 'Today'
+  if (dateKey === yesterdayKey) return 'Yesterday'
+  return formatDate(sampleTimestamp, { long: true })
+}
+
+/**
+ * Groups chronologically ordered messages by local calendar date with dynamic
+ * Today / Yesterday / Full Date labels.
+ */
+export function groupMessagesByLocalDate(messages = [], referenceNow = Date.now()) {
+  if (!Array.isArray(messages) || !messages.length) return []
+  const out = []
+  for (const m of messages) {
+    const key = toLocalDateKey(m.at)
+    const bucket = out[out.length - 1]
+    if (bucket && bucket.key === key) {
+      bucket.items.push(m)
+    } else {
+      out.push({
+        key,
+        label: formatChatDateLabel(key, m.at, referenceNow),
+        items: [m],
+      })
+    }
+  }
+  return out
 }
 
 /**

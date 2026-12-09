@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { useData } from '@/context/DataContext'
 import { useAuth } from '@/context/AuthContext'
 import { useDebouncedValue, useDocumentTitle } from '@/hooks/useUi'
-import { formatDate, formatTime, relativeTime } from '@/utils/format'
+import { formatTime, relativeTime } from '@/utils/format'
 import { cn } from '@/utils/cn'
 import { PageHeader } from '@/components/common/PageHeader'
 import { SearchBar } from '@/components/common/SearchBar'
@@ -28,7 +28,7 @@ import {
   onTyping,
   onMessagesRead,
 } from '@/services'
-import { groupBookingsIntoPersonThreads, mergeMessagesChronologically } from '@/utils/chatThreads'
+import { groupBookingsIntoPersonThreads, groupMessagesByLocalDate, mergeMessagesChronologically } from '@/utils/chatThreads'
 
 const lastOf = (c) => (c.messages && c.messages.length > 0 ? c.messages[c.messages.length - 1] : null)
 
@@ -49,6 +49,12 @@ export function MessagesPage() {
   const [threadMessages, setThreadMessages] = useState({})
   const [unreadMap, setUnreadMap] = useState({})
   const [partnerTyping, setPartnerTyping] = useState(false)
+  const [nowTick, setNowTick] = useState(() => Date.now())
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 60000)
+    return () => clearInterval(timer)
+  }, [])
 
   const currentUserId = String(user?._id || user?.id || 'guest')
   const storageKey = `bystander.deleted_chats_${currentUserId}`
@@ -394,17 +400,7 @@ export function MessagesPage() {
     if (el) el.scrollTop = el.scrollHeight
   }, [activeId, messageCount])
 
-  const groups = useMemo(() => {
-    if (!activeMessages.length) return []
-    const out = []
-    activeMessages.forEach((m) => {
-      const key = String(m.at || '').slice(0, 10)
-      const bucket = out[out.length - 1]
-      if (bucket && bucket.key === key) bucket.items.push(m)
-      else out.push({ key, items: [m] })
-    })
-    return out
-  }, [activeMessages])
+  const groups = useMemo(() => groupMessagesByLocalDate(activeMessages, nowTick), [activeMessages, nowTick])
 
   const selectConversation = (c) => {
     setActiveId(c.id)
@@ -479,8 +475,6 @@ export function MessagesPage() {
       setSending(false)
     }
   }
-
-  const today = new Date().toISOString().slice(0, 10)
 
   if (!mine.length) {
     return (
@@ -755,7 +749,7 @@ export function MessagesPage() {
                       <div className="flex items-center gap-3">
                         <span className="h-px flex-1 bg-line" />
                         <span className="text-[10px] font-bold uppercase tracking-wider text-faint">
-                          {group.key === today ? 'Today' : formatDate(group.items[0]?.at, { long: true })}
+                          {group.label}
                         </span>
                         <span className="h-px flex-1 bg-line" />
                       </div>

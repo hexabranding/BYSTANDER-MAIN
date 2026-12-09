@@ -28,6 +28,7 @@ import {
   onTyping,
   onMessagesRead,
 } from '@/services'
+import { groupBookingsIntoPersonThreads, mergeMessagesChronologically } from '@/utils/chatThreads'
 
 export function MessagesPage() {
   useDocumentTitle('Messages')
@@ -82,8 +83,18 @@ export function MessagesPage() {
   }, [])
   const threadRef = useRef(null)
   const typingTimeoutRef = useRef(null)
+  const apiThreadsRef = useRef([])
+  const activeIdRef = useRef(activeId)
 
-  // 1. Load caregiver booking threads and unread counts
+  useEffect(() => {
+    apiThreadsRef.current = apiThreads
+  }, [apiThreads])
+
+  useEffect(() => {
+    activeIdRef.current = activeId
+  }, [activeId])
+
+  // 1. Load caregiver booking threads and unread counts (grouped 1 chat thread per customer)
   const loadCaregiverThreads = useCallback(async () => {
     if (!user) return
     try {
@@ -98,62 +109,19 @@ export function MessagesPage() {
           unreadMapping[String(u.bookingId)] = u.unreadCount
         })
       }
-      setUnreadMap(unreadMapping)
 
-      // Only include bookings where customer and caretaker are actively connected
-      const currentUserId = String(user?._id || user?.id || '')
-      const connectedBookings = (bookingsRes.bookings || []).filter((b) => {
-        const cgUserId = String(b.caregiverUser?._id || b.caregiverUser?.id || b.caregiverUser || '')
-        const cgId = String(b.caregiver?._id || b.caregiver?.id || b.caregiver || '')
-        const isAssigned =
-          (cgUserId && cgUserId === currentUserId) ||
-          (cgId && (cgId === currentUserId || cgId === user?.caregiverId))
-        return Boolean(isAssigned) && b.status !== 'Cancelled'
+      const realThreads = groupBookingsIntoPersonThreads(bookingsRes.bookings || [], {
+        viewerRole: 'caregiver',
+        currentUserId: user?._id || user?.id || '',
+        caregiverProfileId: user?.caregiverId || '',
+        unreadByBooking: unreadMapping,
       })
 
-      const realThreads = connectedBookings.map((b) => {
-        const canSend = b.status === 'Pending' || b.status === 'Confirmed' || b.status === 'In Progress'
-
-        // 1. Resolve authoritative customer name
-        const rawCustName =
-          (b.customerName && b.customerName !== 'Customer' ? b.customerName : null) ||
-          (b.customer?.fullName && b.customer.fullName !== 'Customer' ? b.customer.fullName : null) ||
-          (b.customer?.name && b.customer.name !== 'Customer' ? b.customer.name : null) ||
-          (typeof b.customer === 'object' && b.customer?.fullName && b.customer.fullName !== 'Customer' ? b.customer.fullName : null) ||
-          b.patientDetails?.name ||
-          b.patientName ||
-          b.customerName ||
-          'Customer'
-        const custName = rawCustName
-          .split(' ')
-          .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-          .join(' ')
-
-        // 2. Resolve service and role labels
-        const serviceTitle =
-          b.serviceName ||
-          (typeof b.service === 'string' ? b.service : b.service?.name) ||
-          'Care Service'
-        const roleLabel = '(Customer)'
-        const role = `${roleLabel} · ${serviceTitle}`
-
-        return {
-          id: b.id,
-          bookingId: b.id,
-          bookingRef: b.ref,
-          bookingStatus: b.status,
-          audience: ['caregiver'],
-          name: custName,
-          roleLabel,
-          serviceTitle,
-          role,
-          avatar: b.customer?.avatar || '',
-          unread: unreadMapping[b.id] || 0,
-          canSend,
-          messages: [],
-        }
+      const threadUnread = {}
+      realThreads.forEach((t) => {
+        threadUnread[t.id] = t.unread
       })
-
+      setUnreadMap(threadUnread)
       setApiThreads(realThreads)
     } catch {
       setApiThreads([])
@@ -167,15 +135,24 @@ export function MessagesPage() {
   // Determine conversation list: authenticated user always uses apiThreads
   const caregiverConversations = useMemo(() => {
     const base = user ? apiThreads : (localConversations || []).filter((c) => c.audience?.includes('caregiver'))
-    return base.filter((c) => !deletedChatIds.includes(String(c.id)))
+    return base.filter((c) => {
+      if (Array.isArray(c.bookingIds) && c.bookingIds.length > 0) {
+        return c.bookingIds.some((bId) => !deletedChatIds.includes(String(bId)))
+      }
+      return !deletedChatIds.includes(String(c.id))
+    })
   }, [user, apiThreads, localConversations, deletedChatIds])
 
   const handleDeleteChat = useCallback((thread) => {
     if (!thread?.id) return
     const idStr = String(thread.id)
+    const idsToHide =
+      Array.isArray(thread.bookingIds) && thread.bookingIds.length > 0
+        ? thread.bookingIds.map((bId) => String(bId))
+        : [idStr]
 
     setDeletedChatIds((prev) => {
-      const next = Array.from(new Set([...prev, idStr]))
+      const next = Array.from(new Set([...prev, ...idsToHide]))
       try {
         localStorage.setItem(storageKey, JSON.stringify(next))
       } catch (e) {
@@ -203,7 +180,7 @@ export function MessagesPage() {
         label: 'Undo',
         onClick: () => {
           setDeletedChatIds((prev) => {
-            const next = prev.filter((id) => id !== idStr)
+            const next = prev.filter((id) => !idsToHide.includes(String(id)))
             try {
               localStorage.setItem(storageKey, JSON.stringify(next))
             } catch (_) {}
@@ -226,42 +203,69 @@ export function MessagesPage() {
 
   useEffect(() => {
     if (!caregiverConversations.length) return
+    const param = searchParams.get('thread')
+    if (param) {
+      const matched = caregiverConversations.find(
+        (c) => String(c.id) === String(param) || c.bookingIds?.includes(String(param)),
+      )
+      if (matched) {
+        if (activeId !== matched.id) setActiveId(matched.id)
+        setSearchParams({}, { replace: true })
+        return
+      }
+    }
     if (!activeId || !caregiverConversations.some((c) => c.id === activeId)) {
       setActiveId(caregiverConversations[0].id)
-      if (searchParams.get('thread')) {
+      if (param) {
         setShowThread(false)
         setSearchParams({}, { replace: true })
       }
     }
   }, [caregiverConversations, activeId, searchParams, setSearchParams])
 
-  // Fetch messages and mark as read when thread is active
+  // Fetch merged messages and mark as read across all bookings in active thread
   useEffect(() => {
-    if (!activeId) return
+    if (!active) return
     let isMounted = true
 
-    if (isMongoObjectId(activeId)) {
-      messageService
-        .getMessages(activeId, { limit: 50 }, user?._id || user?.id)
-        .then((res) => {
-          if (!isMounted) return
-          setThreadMessages((prev) => ({
-            ...prev,
-            [activeId]: res.messages || [],
-          }))
-        })
-        .catch(() => {})
+    const targetBookingIds = (
+      Array.isArray(active.bookingIds) && active.bookingIds.length > 0
+        ? active.bookingIds
+        : [active.bookingId || active.id]
+    ).filter((bId) => isMongoObjectId(bId))
 
-      messageService
-        .markMessagesAsRead(activeId)
-        .then(() => {
-          if (!isMounted) return
-          setUnreadMap((prev) => ({ ...prev, [activeId]: 0 }))
-          setApiThreads((prev) =>
-            prev.map((t) => (t.id === activeId ? { ...t, unread: 0 } : t)),
-          )
-        })
-        .catch(() => {})
+    if (targetBookingIds.length > 0) {
+      Promise.all(
+        targetBookingIds.map((bId) =>
+          messageService
+            .getMessages(bId, { limit: 50 }, user?._id || user?.id)
+            .then((res) =>
+              (res.messages || []).map((m) => ({
+                ...m,
+                bookingRef: active.bookingMetaMap?.[bId]?.ref || '',
+                serviceTitle: active.bookingMetaMap?.[bId]?.serviceTitle || '',
+              })),
+            )
+            .catch(() => []),
+        ),
+      ).then((chunks) => {
+        if (!isMounted) return
+        const merged = mergeMessagesChronologically([], chunks.flat())
+        setThreadMessages((prev) => ({
+          ...prev,
+          [active.id]: merged,
+        }))
+      })
+
+      Promise.all(
+        targetBookingIds.map((bId) => messageService.markMessagesAsRead(bId).catch(() => {})),
+      ).then(() => {
+        if (!isMounted) return
+        setUnreadMap((prev) => ({ ...prev, [active.id]: 0 }))
+        setApiThreads((prev) =>
+          prev.map((t) => (t.id === active.id ? { ...t, unread: 0 } : t)),
+        )
+      })
     } else {
       if (active?.unread && typeof localMarkRead === 'function') {
         localMarkRead(active.id)
@@ -271,7 +275,7 @@ export function MessagesPage() {
     return () => {
       isMounted = false
     }
-  }, [activeId, user, active?.id, active?.unread, localMarkRead])
+  }, [active, user, localMarkRead])
 
   // Socket room joining and event handling
   useEffect(() => {
@@ -279,44 +283,55 @@ export function MessagesPage() {
 
     const unsubMsg = onNewMessage((rawMsg) => {
       const adapted = adaptMessage(rawMsg, user?._id || user?.id)
-      const bId = adapted.bookingId
+      const bId = String(adapted.bookingId || '')
+      const ownerThread = apiThreadsRef.current.find(
+        (t) => String(t.id) === bId || t.bookingIds?.includes(bId),
+      )
+      const threadKey = ownerThread?.id || bId
+      const enriched = ownerThread?.bookingMetaMap?.[bId]
+        ? {
+            ...adapted,
+            bookingRef: ownerThread.bookingMetaMap[bId].ref || '',
+            serviceTitle: ownerThread.bookingMetaMap[bId].serviceTitle || '',
+          }
+        : adapted
 
-      setThreadMessages((prev) => {
-        const existing = prev[bId] || []
-        if (existing.some((m) => (m._id || m.id) === (adapted._id || adapted.id))) {
-          return prev
-        }
-        return {
-          ...prev,
-          [bId]: [...existing, adapted],
-        }
-      })
+      setThreadMessages((prev) => ({
+        ...prev,
+        [threadKey]: mergeMessagesChronologically(prev[threadKey] || [], [enriched]),
+      }))
 
-      if (bId === activeId && adapted.from !== 'me') {
+      if (threadKey === activeIdRef.current && adapted.from !== 'me') {
         messageService.markMessagesAsRead(bId).catch(() => {})
-      } else if (bId !== activeId) {
+      } else if (threadKey !== activeIdRef.current) {
         setUnreadMap((prev) => ({
           ...prev,
-          [bId]: (prev[bId] || 0) + 1,
+          [threadKey]: (prev[threadKey] || 0) + 1,
         }))
       }
     })
 
     const unsubTyping = onTyping((data) => {
-      if (data.bookingId === activeId && String(data.userId) !== String(user?._id || user?.id)) {
+      const currentThread = apiThreadsRef.current.find((t) => t.id === activeIdRef.current)
+      const matchesActive =
+        data.bookingId === activeIdRef.current ||
+        Boolean(currentThread?.bookingIds?.includes(String(data.bookingId)))
+      if (matchesActive && String(data.userId) !== String(user?._id || user?.id)) {
         setPartnerTyping(Boolean(data.isTyping))
       }
     })
 
     const unsubRead = onMessagesRead((data) => {
-      if (data.bookingId === activeId) {
-        setThreadMessages((prev) => {
-          const msgs = prev[activeId] || []
-          return {
-            ...prev,
-            [activeId]: msgs.map((m) => ({ ...m, read: true })),
-          }
-        })
+      const currentThread = apiThreadsRef.current.find((t) => t.id === activeIdRef.current)
+      const matchesActive =
+        data.bookingId === activeIdRef.current ||
+        Boolean(currentThread?.bookingIds?.includes(String(data.bookingId)))
+      if (matchesActive) {
+        const key = currentThread?.id || activeIdRef.current
+        setThreadMessages((prev) => ({
+          ...prev,
+          [key]: (prev[key] || []).map((m) => ({ ...m, read: true })),
+        }))
       }
     })
 
@@ -325,19 +340,21 @@ export function MessagesPage() {
       unsubTyping()
       unsubRead()
     }
-  }, [user, activeId])
+  }, [user])
 
   useEffect(() => {
-    if (activeId && isMongoObjectId(activeId)) {
-      joinBookingRoom(activeId)
-    }
+    const roomIds = (
+      Array.isArray(active?.bookingIds) && active.bookingIds.length > 0
+        ? active.bookingIds
+        : [active?.bookingId || activeId]
+    ).filter((bId) => bId && isMongoObjectId(bId))
+
+    roomIds.forEach((bId) => joinBookingRoom(bId))
     setPartnerTyping(false)
     return () => {
-      if (activeId && isMongoObjectId(activeId)) {
-        leaveBookingRoom(activeId)
-      }
+      roomIds.forEach((bId) => leaveBookingRoom(bId))
     }
-  }, [activeId])
+  }, [active, activeId])
 
   const activeMessages = useMemo(() => {
     if (!active) return []
@@ -358,11 +375,12 @@ export function MessagesPage() {
     const val = e.target.value
     setDraft(val)
 
-    if (active && isMongoObjectId(active.id)) {
-      emitTyping(active.id, true)
+    const targetBookingId = active?.bookingId || active?.id
+    if (active && isMongoObjectId(targetBookingId)) {
+      emitTyping(targetBookingId, true)
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current)
       typingTimeoutRef.current = setTimeout(() => {
-        emitTyping(active.id, false)
+        emitTyping(targetBookingId, false)
       }, 1500)
     }
   }
@@ -371,32 +389,32 @@ export function MessagesPage() {
     const text = draft.trim()
     if (!text || !active) return
 
+    const targetBookingId = active.bookingId || active.id
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current)
-    if (active && isMongoObjectId(active.id)) {
-      emitTyping(active.id, false)
+    if (active && isMongoObjectId(targetBookingId)) {
+      emitTyping(targetBookingId, false)
     }
 
     if (active.canSend === false) {
       toast.error(
-        `Cannot send messages for a booking in '${active.bookingStatus || 'closed'}' status. Messaging is only permitted during pending, confirmed, or in-progress care engagements.`,
+        `Cannot send messages for a booking in '${active.bookingStatus || 'closed'}' status. Messaging is only permitted during confirmed or in-progress care engagements.`,
       )
       return
     }
 
     setSending(true)
     try {
-      if (isMongoObjectId(active.id)) {
-        const createdMsg = await messageService.sendMessage(active.id, text, user?._id || user?.id)
-        setThreadMessages((prev) => {
-          const current = prev[active.id] || []
-          if (current.some((m) => (m._id || m.id) === (createdMsg._id || createdMsg.id))) {
-            return prev
-          }
-          return {
-            ...prev,
-            [active.id]: [...current, createdMsg],
-          }
-        })
+      if (isMongoObjectId(targetBookingId)) {
+        const createdMsg = await messageService.sendMessage(targetBookingId, text, user?._id || user?.id)
+        const enriched = {
+          ...createdMsg,
+          bookingRef: active.bookingRef || '',
+          serviceTitle: active.serviceTitle || '',
+        }
+        setThreadMessages((prev) => ({
+          ...prev,
+          [active.id]: mergeMessagesChronologically(prev[active.id] || [], [enriched]),
+        }))
         setDraft('')
 
         if (createdMsg.isFlagged) {
@@ -420,6 +438,7 @@ export function MessagesPage() {
       <PageHeader
         title="Messages"
         subtitle="Chat with customers and Bystander operations about your shifts."
+        className="pr-24 sm:pr-28"
         meta={
           <span className="text-sm text-muted">
             {caregiverConversations.length} conversation{caregiverConversations.length === 1 ? '' : 's'}
@@ -655,7 +674,10 @@ export function MessagesPage() {
                           >
                             {m.text}
                           </div>
-                          <p className="mt-1 px-1 text-[11px] text-faint">{formatTime(m.at)}</p>
+                          <p className="mt-1 px-1 text-[11px] text-faint">
+                            {formatTime(m.at)}
+                            {active.bookingCount > 1 && m.bookingRef ? ` · ${m.bookingRef}` : ''}
+                          </p>
                         </div>
                       </div>
                     ))

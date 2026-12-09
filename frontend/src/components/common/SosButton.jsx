@@ -308,6 +308,8 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
     }
   }
 
+  const isMessagesPage = location.pathname.endsWith('/messages')
+
   return (
     <>
       <button
@@ -316,7 +318,11 @@ export function SosButton({ bookingId: explicitBookingId, className }) {
         disabled={opening}
         className={
           className ||
-          'fixed right-4 bottom-20 z-40 inline-flex items-center gap-2 rounded-full bg-danger-600 px-4 py-3 text-sm font-bold text-white shadow-[0_14px_30px_-10px_rgba(220,38,38,0.8)] transition hover:scale-105 hover:bg-danger-700 active:scale-95 focus:outline-none focus-visible:ring-4 focus-visible:ring-danger-500/40 sm:right-6 sm:bottom-6'
+          `fixed right-4 inline-flex items-center gap-2 rounded-full bg-danger-600 px-4 py-3 text-sm font-bold text-white shadow-[0_14px_30px_-10px_rgba(220,38,38,0.8)] transition hover:scale-105 hover:bg-danger-700 active:scale-95 focus:outline-none focus-visible:ring-4 focus-visible:ring-danger-500/40 ${
+            isMessagesPage
+              ? 'top-[84px] z-30 sm:right-8 sm:top-[88px]'
+              : 'bottom-20 z-40 sm:right-6 sm:bottom-6'
+          }`
         }
         aria-label={hasOpenAlert ? 'View active SOS incident status' : 'Raise SOS emergency alert'}
       >

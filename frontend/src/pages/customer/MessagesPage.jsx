@@ -28,6 +28,7 @@ import {
   onTyping,
   onMessagesRead,
 } from '@/services'
+import { groupBookingsIntoPersonThreads, mergeMessagesChronologically } from '@/utils/chatThreads'
 
 const lastOf = (c) => (c.messages && c.messages.length > 0 ? c.messages[c.messages.length - 1] : null)
 
@@ -88,8 +89,18 @@ export function MessagesPage() {
   const debouncedSearch = useDebouncedValue(search)
   const threadRef = useRef(null)
   const typingTimeoutRef = useRef(null)
+  const apiThreadsRef = useRef([])
+  const activeIdRef = useRef(activeId)
 
-  // 1. Fetch real bookings and unread counts for customer
+  useEffect(() => {
+    apiThreadsRef.current = apiThreads
+  }, [apiThreads])
+
+  useEffect(() => {
+    activeIdRef.current = activeId
+  }, [activeId])
+
+  // 1. Fetch real bookings and unread counts for customer (grouped 1 chat thread per caretaker)
   const loadCustomerThreads = useCallback(async () => {
     if (!user) {
       setLoadingThreads(false)
@@ -109,57 +120,18 @@ export function MessagesPage() {
           unreadMapping[String(u.bookingId)] = u.unreadCount
         })
       }
-      setUnreadMap(unreadMapping)
 
-      // Only include bookings where a caregiver is assigned / connected
-      const connectedBookings = (bookingsRes.bookings || []).filter((b) => {
-        const hasCaregiver = Boolean(
-          b.caregiverUser || (b.caregiver && b.caregiver !== 'unassigned')
-        )
-        return hasCaregiver && b.status !== 'Cancelled'
+      const realThreads = groupBookingsIntoPersonThreads(bookingsRes.bookings || [], {
+        viewerRole: 'customer',
+        currentUserId: user?._id || user?.id || '',
+        unreadByBooking: unreadMapping,
       })
 
-      const realThreads = connectedBookings.map((b) => {
-        const canSend = b.status === 'Pending' || b.status === 'Confirmed' || b.status === 'In Progress'
-
-        // 1. Resolve authoritative caregiver name
-        const rawCaregiverName =
-          b.caregiverName ||
-          b.caregiver?.user?.fullName ||
-          b.caregiver?.fullName ||
-          b.caregiverUser?.fullName ||
-          (typeof b.caregiver === 'object' && b.caregiver?.name) ||
-          'Caregiver'
-        const caregiverName = rawCaregiverName
-          .split(' ')
-          .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-          .join(' ')
-
-        // 2. Resolve service and role labels
-        const serviceTitle =
-          b.serviceName ||
-          (typeof b.service === 'string' ? b.service : b.service?.name) ||
-          'Care Service'
-        const roleLabel = '(Caregiver)'
-        const role = `${roleLabel} · ${serviceTitle}`
-
-        return {
-          id: b.id,
-          bookingId: b.id,
-          bookingRef: b.ref,
-          bookingStatus: b.status,
-          audience: ['customer'],
-          name: caregiverName,
-          roleLabel,
-          serviceTitle,
-          role,
-          avatar: b.caregiver?.avatar || b.caregiver?.user?.avatar || b.caregiverUser?.avatar || '',
-          unread: unreadMapping[b.id] || 0,
-          canSend,
-          messages: [],
-        }
+      const threadUnread = {}
+      realThreads.forEach((t) => {
+        threadUnread[t.id] = t.unread
       })
-
+      setUnreadMap(threadUnread)
       setApiThreads(realThreads)
     } catch (err) {
       setThreadsError(err?.message || 'Unable to load conversations.')
@@ -176,15 +148,24 @@ export function MessagesPage() {
   // Determine active conversation list: authenticated user uses apiThreads directly
   const mine = useMemo(() => {
     const base = user ? apiThreads : (localConversations || []).filter((c) => c.audience?.includes('customer'))
-    return base.filter((c) => !deletedChatIds.includes(String(c.id)))
+    return base.filter((c) => {
+      if (Array.isArray(c.bookingIds) && c.bookingIds.length > 0) {
+        return c.bookingIds.some((bId) => !deletedChatIds.includes(String(bId)))
+      }
+      return !deletedChatIds.includes(String(c.id))
+    })
   }, [user, apiThreads, localConversations, deletedChatIds])
 
   const handleDeleteChat = useCallback((thread) => {
     if (!thread?.id) return
     const idStr = String(thread.id)
+    const idsToHide =
+      Array.isArray(thread.bookingIds) && thread.bookingIds.length > 0
+        ? thread.bookingIds.map((bId) => String(bId))
+        : [idStr]
 
     setDeletedChatIds((prev) => {
-      const next = Array.from(new Set([...prev, idStr]))
+      const next = Array.from(new Set([...prev, ...idsToHide]))
       try {
         localStorage.setItem(storageKey, JSON.stringify(next))
       } catch (e) {
@@ -212,7 +193,7 @@ export function MessagesPage() {
         label: 'Undo',
         onClick: () => {
           setDeletedChatIds((prev) => {
-            const next = prev.filter((id) => id !== idStr)
+            const next = prev.filter((id) => !idsToHide.includes(String(id)))
             try {
               localStorage.setItem(storageKey, JSON.stringify(next))
             } catch (_) {}
@@ -252,48 +233,75 @@ export function MessagesPage() {
 
   const active = useMemo(() => mine.find((c) => c.id === activeId) || null, [mine, activeId])
 
-  // Select initial thread if none selected
+  // Select initial thread (supports ?thread=<personId|bookingId>)
   useEffect(() => {
     if (!sorted.length) return
+    const param = searchParams.get('thread')
+    if (param) {
+      const matched = mine.find(
+        (c) => String(c.id) === String(param) || c.bookingIds?.includes(String(param)),
+      )
+      if (matched) {
+        if (activeId !== matched.id) setActiveId(matched.id)
+        setSearchParams({}, { replace: true })
+        return
+      }
+    }
     if (!activeId || !mine.some((c) => c.id === activeId)) {
       setActiveId(sorted[0].id)
-      if (searchParams.get('thread')) setSearchParams({}, { replace: true })
+      if (param) setSearchParams({}, { replace: true })
     }
   }, [sorted, mine, activeId, searchParams, setSearchParams])
 
-  // Fetch messages and mark as read when active thread changes
+  // Fetch merged messages and mark as read across all bookings in active thread
   useEffect(() => {
-    if (!activeId) return
+    if (!active) return
     let isMounted = true
 
-    if (isMongoObjectId(activeId)) {
-      messageService
-        .getMessages(activeId, { limit: 50 }, user?._id || user?.id)
-        .then((res) => {
-          if (!isMounted) return
-          setThreadMessages((prev) => ({
-            ...prev,
-            [activeId]: res.messages || [],
-          }))
-        })
-        .catch(() => {})
+    const targetBookingIds = (
+      Array.isArray(active.bookingIds) && active.bookingIds.length > 0
+        ? active.bookingIds
+        : [active.bookingId || active.id]
+    ).filter((bId) => isMongoObjectId(bId))
 
-      messageService
-        .markMessagesAsRead(activeId)
-        .then(() => {
-          if (!isMounted) return
-          setUnreadMap((prev) => ({ ...prev, [activeId]: 0 }))
-          setApiThreads((prev) =>
-            prev.map((t) => (t.id === activeId ? { ...t, unread: 0 } : t)),
-          )
-        })
-        .catch(() => {})
+    if (targetBookingIds.length > 0) {
+      Promise.all(
+        targetBookingIds.map((bId) =>
+          messageService
+            .getMessages(bId, { limit: 50 }, user?._id || user?.id)
+            .then((res) =>
+              (res.messages || []).map((m) => ({
+                ...m,
+                bookingRef: active.bookingMetaMap?.[bId]?.ref || '',
+                serviceTitle: active.bookingMetaMap?.[bId]?.serviceTitle || '',
+              })),
+            )
+            .catch(() => []),
+        ),
+      ).then((chunks) => {
+        if (!isMounted) return
+        const merged = mergeMessagesChronologically([], chunks.flat())
+        setThreadMessages((prev) => ({
+          ...prev,
+          [active.id]: merged,
+        }))
+      })
+
+      Promise.all(
+        targetBookingIds.map((bId) => messageService.markMessagesAsRead(bId).catch(() => {})),
+      ).then(() => {
+        if (!isMounted) return
+        setUnreadMap((prev) => ({ ...prev, [active.id]: 0 }))
+        setApiThreads((prev) =>
+          prev.map((t) => (t.id === active.id ? { ...t, unread: 0 } : t)),
+        )
+      })
     }
 
     return () => {
       isMounted = false
     }
-  }, [activeId, user])
+  }, [active, user])
 
   // Socket room joining and event handling
   useEffect(() => {
@@ -301,45 +309,55 @@ export function MessagesPage() {
 
     const unsubMsg = onNewMessage((rawMsg) => {
       const adapted = adaptMessage(rawMsg, user?._id || user?.id)
-      const bId = adapted.bookingId
+      const bId = String(adapted.bookingId || '')
+      const ownerThread = apiThreadsRef.current.find(
+        (t) => String(t.id) === bId || t.bookingIds?.includes(bId),
+      )
+      const threadKey = ownerThread?.id || bId
+      const enriched = ownerThread?.bookingMetaMap?.[bId]
+        ? {
+            ...adapted,
+            bookingRef: ownerThread.bookingMetaMap[bId].ref || '',
+            serviceTitle: ownerThread.bookingMetaMap[bId].serviceTitle || '',
+          }
+        : adapted
 
-      setThreadMessages((prev) => {
-        const existing = prev[bId] || []
-        if (existing.some((m) => (m._id || m.id) === (adapted._id || adapted.id))) {
-          return prev
-        }
-        return {
-          ...prev,
-          [bId]: [...existing, adapted],
-        }
-      })
+      setThreadMessages((prev) => ({
+        ...prev,
+        [threadKey]: mergeMessagesChronologically(prev[threadKey] || [], [enriched]),
+      }))
 
-      // If active conversation received this message and it's from the other participant, mark as read
-      if (bId === activeId && adapted.from !== 'me') {
+      if (threadKey === activeIdRef.current && adapted.from !== 'me') {
         messageService.markMessagesAsRead(bId).catch(() => {})
-      } else if (bId !== activeId) {
+      } else if (threadKey !== activeIdRef.current) {
         setUnreadMap((prev) => ({
           ...prev,
-          [bId]: (prev[bId] || 0) + 1,
+          [threadKey]: (prev[threadKey] || 0) + 1,
         }))
       }
     })
 
     const unsubTyping = onTyping((data) => {
-      if (data.bookingId === activeId && String(data.userId) !== String(user?._id || user?.id)) {
+      const currentThread = apiThreadsRef.current.find((t) => t.id === activeIdRef.current)
+      const matchesActive =
+        data.bookingId === activeIdRef.current ||
+        Boolean(currentThread?.bookingIds?.includes(String(data.bookingId)))
+      if (matchesActive && String(data.userId) !== String(user?._id || user?.id)) {
         setPartnerTyping(Boolean(data.isTyping))
       }
     })
 
     const unsubRead = onMessagesRead((data) => {
-      if (data.bookingId === activeId) {
-        setThreadMessages((prev) => {
-          const msgs = prev[activeId] || []
-          return {
-            ...prev,
-            [activeId]: msgs.map((m) => ({ ...m, read: true })),
-          }
-        })
+      const currentThread = apiThreadsRef.current.find((t) => t.id === activeIdRef.current)
+      const matchesActive =
+        data.bookingId === activeIdRef.current ||
+        Boolean(currentThread?.bookingIds?.includes(String(data.bookingId)))
+      if (matchesActive) {
+        const key = currentThread?.id || activeIdRef.current
+        setThreadMessages((prev) => ({
+          ...prev,
+          [key]: (prev[key] || []).map((m) => ({ ...m, read: true })),
+        }))
       }
     })
 
@@ -348,19 +366,21 @@ export function MessagesPage() {
       unsubTyping()
       unsubRead()
     }
-  }, [user, activeId])
+  }, [user])
 
   useEffect(() => {
-    if (activeId && isMongoObjectId(activeId)) {
-      joinBookingRoom(activeId)
-    }
+    const roomIds = (
+      Array.isArray(active?.bookingIds) && active.bookingIds.length > 0
+        ? active.bookingIds
+        : [active?.bookingId || activeId]
+    ).filter((bId) => bId && isMongoObjectId(bId))
+
+    roomIds.forEach((bId) => joinBookingRoom(bId))
     setPartnerTyping(false)
     return () => {
-      if (activeId && isMongoObjectId(activeId)) {
-        leaveBookingRoom(activeId)
-      }
+      roomIds.forEach((bId) => leaveBookingRoom(bId))
     }
-  }, [activeId])
+  }, [active, activeId])
 
   // Auto-scroll to bottom of active thread
   const activeMessages = useMemo(() => {
@@ -399,11 +419,12 @@ export function MessagesPage() {
     const val = e.target.value
     setDraft(val)
 
-    if (active && isMongoObjectId(active.id)) {
-      emitTyping(active.id, true)
+    const targetBookingId = active?.bookingId || active?.id
+    if (active && isMongoObjectId(targetBookingId)) {
+      emitTyping(targetBookingId, true)
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current)
       typingTimeoutRef.current = setTimeout(() => {
-        emitTyping(active.id, false)
+        emitTyping(targetBookingId, false)
       }, 1500)
     }
   }
@@ -413,33 +434,33 @@ export function MessagesPage() {
     const text = draft.trim()
     if (!text || !active) return
 
+    const targetBookingId = active.bookingId || active.id
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current)
-    if (active && isMongoObjectId(active.id)) {
-      emitTyping(active.id, false)
+    if (active && isMongoObjectId(targetBookingId)) {
+      emitTyping(targetBookingId, false)
     }
 
     // Precondition check: only active bookings permit messaging
     if (active.canSend === false) {
       toast.error(
-        `Cannot send messages for a booking in '${active.bookingStatus || 'closed'}' status. Messaging is only permitted during pending, confirmed, or in-progress care engagements.`,
+        `Cannot send messages for a booking in '${active.bookingStatus || 'closed'}' status. Messaging is only permitted during confirmed or in-progress care engagements.`,
       )
       return
     }
 
     setSending(true)
     try {
-      if (isMongoObjectId(active.id)) {
-        const createdMsg = await messageService.sendMessage(active.id, text, user?._id || user?.id)
-        setThreadMessages((prev) => {
-          const current = prev[active.id] || []
-          if (current.some((m) => (m._id || m.id) === (createdMsg._id || createdMsg.id))) {
-            return prev
-          }
-          return {
-            ...prev,
-            [active.id]: [...current, createdMsg],
-          }
-        })
+      if (isMongoObjectId(targetBookingId)) {
+        const createdMsg = await messageService.sendMessage(targetBookingId, text, user?._id || user?.id)
+        const enriched = {
+          ...createdMsg,
+          bookingRef: active.bookingRef || '',
+          serviceTitle: active.serviceTitle || '',
+        }
+        setThreadMessages((prev) => ({
+          ...prev,
+          [active.id]: mergeMessagesChronologically(prev[active.id] || [], [enriched]),
+        }))
         setDraft('')
 
         if (createdMsg.isFlagged) {
@@ -464,12 +485,16 @@ export function MessagesPage() {
   if (!mine.length) {
     return (
       <div className="space-y-6">
-        <PageHeader title="Messages" subtitle="Chat with your caretakers and the Bystander support desk." />
+        <PageHeader
+          title="Messages"
+          subtitle="Chat with your caretakers and the Bystander support desk."
+          className="pr-24 sm:pr-28"
+        />
         <div className="rounded-card border border-line bg-white shadow-card">
           <EmptyState
             icon={MessageSquare}
             title="No conversations yet"
-            description="Once a caretaker is assigned to your booking, your chats will appear here."
+            description="Chat opens once your booking is confirmed with a caretaker."
             action={
               <div className="flex flex-wrap items-center justify-center gap-3">
                 <Button to="/customer/book-caregiver" icon={MessageSquare}>
@@ -502,7 +527,8 @@ export function MessagesPage() {
       <PageHeader
         title="Messages"
         subtitle="Chat with your caretakers and the Bystander support desk."
-        meta={filtered.length ? <Chip>{`${filtered.length} conversations`}</Chip> : null}
+        meta={filtered.length ? <Chip>{`${filtered.length} conversation${filtered.length === 1 ? '' : 's'}`}</Chip> : null}
+        className="pr-24 sm:pr-28"
       />
 
       <div className="flex h-[min(74vh,46rem)] min-h-[26rem] overflow-hidden rounded-card border border-line bg-white shadow-card">
@@ -748,7 +774,10 @@ export function MessagesPage() {
                             >
                               {m.text}
                             </div>
-                            <span className="mt-1 px-1 text-[11px] text-faint">{formatTime(m.at)}</span>
+                            <span className="mt-1 px-1 text-[11px] text-faint">
+                              {formatTime(m.at)}
+                              {active.bookingCount > 1 && m.bookingRef ? ` · ${m.bookingRef}` : ''}
+                            </span>
                           </div>
                         )
                       })}

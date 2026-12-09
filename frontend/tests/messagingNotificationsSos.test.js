@@ -23,6 +23,10 @@ import {
   adaptNotification,
   adaptSosIncident,
 } from '../src/services/adapters.js'
+import {
+  groupBookingsIntoPersonThreads,
+  mergeMessagesChronologically,
+} from '../src/utils/chatThreads.js'
 
 describe('Step 12E — Messaging, Notifications & SOS Integration Tests', () => {
   let mockFetchCalls = []
@@ -600,5 +604,90 @@ describe('Step 12E — Messaging, Notifications & SOS Integration Tests', () => 
     assert.equal(res.bookingId, '')
     assert.equal(res.serviceName, 'General / Other Emergency')
     assert.equal(res.bookingDetails, null)
+  })
+
+  it('15. Groups multiple bookings with the same person into one thread and hides Pending bookings', () => {
+    const cgUserId = '6711aaaa1111111111111111'
+    const custUserId = '6711bbbb2222222222222222'
+
+    // Only Completed + Pending (e.g. direct booking awaiting acceptance):
+    // Pending must NOT open a chat (never show "Verified Client"), and Completed stays locked.
+    const bookingsLocked = [
+      {
+        id: '671100000000000000000001',
+        ref: 'CM-A7C311',
+        status: 'Completed',
+        serviceName: 'Night-Duty Care',
+        customer: { _id: custUserId, fullName: 'Anurudhna028' },
+        caregiverUser: { _id: cgUserId, fullName: 'Jonny' },
+        createdAt: '2026-12-08T10:00:00.000Z',
+      },
+      {
+        id: '671100000000000000000002',
+        ref: 'CM-A7C318',
+        status: 'Pending',
+        serviceName: 'Patient Monitoring',
+        customer: { _id: custUserId, fullName: 'Verified Client' },
+        caregiverUser: { _id: cgUserId, fullName: 'Jonny' },
+        createdAt: '2026-12-09T10:00:00.000Z',
+      },
+    ]
+
+    const cgThreadsLocked = groupBookingsIntoPersonThreads(bookingsLocked, {
+      viewerRole: 'caregiver',
+      currentUserId: cgUserId,
+    })
+    assert.equal(cgThreadsLocked.length, 1)
+    assert.equal(cgThreadsLocked[0].name, 'Anurudhna028')
+    assert.equal(cgThreadsLocked[0].canSend, false)
+    assert.equal(cgThreadsLocked[0].bookingId, '671100000000000000000001')
+
+    // Once caretaker accepts the 2nd booking (Confirmed), the SAME thread unlocks & sends on the new booking
+    const bookingsReopened = [
+      bookingsLocked[0],
+      {
+        ...bookingsLocked[1],
+        status: 'Confirmed',
+        customer: { _id: custUserId, fullName: 'Anurudhna028' },
+      },
+    ]
+
+    const cgThreadsOpen = groupBookingsIntoPersonThreads(bookingsReopened, {
+      viewerRole: 'caregiver',
+      currentUserId: cgUserId,
+      unreadByBooking: { '671100000000000000000001': 1, '671100000000000000000002': 2 },
+    })
+    assert.equal(cgThreadsOpen.length, 1)
+    assert.equal(cgThreadsOpen[0].id, cgThreadsLocked[0].id)
+    assert.equal(cgThreadsOpen[0].canSend, true)
+    assert.equal(cgThreadsOpen[0].bookingId, '671100000000000000000002')
+    assert.equal(cgThreadsOpen[0].bookingCount, 2)
+    assert.equal(cgThreadsOpen[0].unread, 3)
+
+    const custThreadsOpen = groupBookingsIntoPersonThreads(bookingsReopened, {
+      viewerRole: 'customer',
+      currentUserId: custUserId,
+    })
+    assert.equal(custThreadsOpen.length, 1)
+    assert.equal(custThreadsOpen[0].name, 'Jonny')
+    assert.equal(custThreadsOpen[0].canSend, true)
+    assert.equal(custThreadsOpen[0].bookingId, '671100000000000000000002')
+  })
+
+  it('16. Merges and deduplicates messages chronologically across bookings', () => {
+    const merged = mergeMessagesChronologically(
+      [
+        { id: 'm2', at: '2026-12-09T12:00:00.000Z', text: 'Second' },
+        { id: 'm1', at: '2026-12-08T10:00:00.000Z', text: 'First' },
+      ],
+      [
+        { id: 'm2', at: '2026-12-09T12:00:00.000Z', text: 'Second' },
+        { id: 'm3', at: '2026-12-09T13:00:00.000Z', text: 'Third' },
+      ],
+    )
+    assert.deepEqual(
+      merged.map((m) => m.id),
+      ['m1', 'm2', 'm3'],
+    )
   })
 })

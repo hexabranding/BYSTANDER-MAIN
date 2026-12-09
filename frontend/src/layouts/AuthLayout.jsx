@@ -1,5 +1,5 @@
 import { Suspense } from 'react'
-import { Link, Outlet } from 'react-router-dom'
+import { Link, Outlet, useLocation } from 'react-router-dom'
 import { PageLoader } from '@/components/common/States'
 import { ShieldCheck, Sparkles } from 'lucide-react'
 import { Logo } from '@/components/common/Logo'
@@ -12,6 +12,9 @@ const points = [
 ]
 
 export function AuthLayout() {
+  const { pathname } = useLocation()
+  const isWideAuth = pathname.startsWith('/register/ambulance')
+
   return (
     <div className="min-h-screen bg-canvas lg:grid lg:grid-cols-[1.05fr_1fr]">
       <div className="relative hidden overflow-hidden bg-gradient-to-br from-primary-950 via-primary-900 to-primary-800 px-8 py-8 xl:px-12 xl:py-12 lg:flex lg:flex-col lg:justify-between lg:sticky lg:top-0 lg:h-screen lg:self-start">
@@ -121,9 +124,9 @@ export function AuthLayout() {
         </p>
       </div>
 
-      <div className="flex min-h-screen flex-col px-5 py-8 sm:px-10 lg:min-h-0 lg:px-14">
-        <div className="flex flex-1 items-center justify-center py-8 lg:py-10">
-          <div className="w-full max-w-md">
+      <div className="flex min-h-screen flex-col px-5 py-8 sm:px-10 lg:min-h-0 lg:px-10 xl:px-14">
+        <div className="flex flex-1 items-center justify-center py-6 lg:py-8">
+          <div className={`w-full ${isWideAuth ? 'max-w-xl' : 'max-w-md'}`}>
             <Suspense fallback={<PageLoader />}>
               <Outlet />
             </Suspense>

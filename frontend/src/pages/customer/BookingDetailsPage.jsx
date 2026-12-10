@@ -94,11 +94,12 @@ export function BookingDetailsPage() {
     ensureConversation,
   } = useData()
 
-  useDocumentTitle(`Booking ${id || ''}`)
-
   const [realBooking, setRealBooking] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+
+  const resolvedBookingId = realBooking?.id || (isMongoObjectId(id) ? id : '')
+  useDocumentTitle(`Booking ${realBooking?.shortId || formatShortId(id || '')}`)
 
   const [otpData, setOtpData] = useState(null)
   const [otpLoading, setOtpLoading] = useState(false)
@@ -106,15 +107,15 @@ export function BookingDetailsPage() {
   const [bookingSosList, setBookingSosList] = useState([])
 
   const loadBookingSos = useCallback(async () => {
-    if (!id || !isMongoObjectId(id)) return
+    if (!resolvedBookingId || !isMongoObjectId(resolvedBookingId)) return
     try {
       const res = await sosService.getSosIncidents({ limit: 25 })
-      const matches = (res.incidents || []).filter((inc) => String(inc.bookingId) === String(id))
+      const matches = (res.incidents || []).filter((inc) => String(inc.bookingId) === String(resolvedBookingId))
       setBookingSosList(matches)
     } catch {
       // Non-blocking SOS lookup
     }
-  }, [id])
+  }, [resolvedBookingId])
 
   const loadBooking = useCallback(async () => {
     if (!id) return
@@ -123,23 +124,29 @@ export function BookingDetailsPage() {
     try {
       const data = await bookingService.getBookingById(id)
       setRealBooking(data)
+      if (isMongoObjectId(id) && data?.shortId) {
+        navigate(`/customer/bookings/${data.shortId}`, { replace: true })
+      }
     } catch (err) {
       setError(err.message || 'Booking not found')
     } finally {
       setLoading(false)
     }
-  }, [id])
+  }, [id, navigate])
 
   useEffect(() => {
     loadBooking()
+  }, [loadBooking])
+
+  useEffect(() => {
     loadBookingSos()
-  }, [loadBooking, loadBookingSos])
+  }, [loadBookingSos])
 
   // Real-time listener for applicant additions, caregiver selection, and SOS updates on this booking
   useEffect(() => {
-    if (!id) return
+    if (!resolvedBookingId) return
     const unsubApplicant = onApplicantAdded((data) => {
-      if (String(data?.bookingId) === String(id)) {
+      if (String(data?.bookingId) === String(resolvedBookingId)) {
         toast.info('New Caretaker Offer Received!', {
           description: `${data.applicant?.name || 'A qualified caretaker'} accepted your request. Review their profile and rate.`,
         })
@@ -148,13 +155,13 @@ export function BookingDetailsPage() {
     })
 
     const unsubSelected = onCaregiverSelected((data) => {
-      if (String(data?.bookingId) === String(id)) {
+      if (String(data?.bookingId) === String(resolvedBookingId)) {
         loadBooking()
       }
     })
 
     const unsubSos = onSosUpdated((data) => {
-      if (!data?.bookingId || String(data.bookingId) === String(id)) {
+      if (!data?.bookingId || String(data.bookingId) === String(resolvedBookingId)) {
         loadBookingSos()
       }
     })
@@ -164,7 +171,7 @@ export function BookingDetailsPage() {
       unsubSelected()
       if (typeof unsubSos === 'function') unsubSos()
     }
-  }, [id, loadBooking, loadBookingSos])
+  }, [resolvedBookingId, loadBooking, loadBookingSos])
 
   useEffect(() => {
     if (cooldownSeconds <= 0) return

@@ -49,7 +49,7 @@ import { FormField, Input, Select, Textarea } from '@/components/forms/FormField
 import { PriceBreakdown } from '@/components/common/TimelinePrice'
 import { RatingStars } from '@/components/common/RatingStars'
 import { CardSkeleton } from '@/components/common/States'
-import { bookingService, servicesService, caregiversService, financeService, profileService, isMongoObjectId, apiClient } from '@/services'
+import { bookingService, servicesService, caregiversService, financeService, profileService, isMongoObjectId, getBookingSlug, apiClient } from '@/services'
 import InteractiveLocationPicker from './InteractiveLocationPicker'
 
 const CARE_REQUIREMENTS = [
@@ -1361,7 +1361,7 @@ export function BookCaregiverWizard({ isPublic = false, className = '' }) {
             </div>
           </div>
           <div className="mt-7 flex w-full max-w-sm flex-col gap-2.5 sm:flex-row sm:max-w-md justify-center">
-            <Button size="lg" className="w-full sm:w-auto" onClick={() => navigate(`/customer/bookings/${created.id}`)} iconRight={ArrowRight}>
+            <Button size="lg" className="w-full sm:w-auto" onClick={() => navigate(`/customer/bookings/${getBookingSlug(created)}`)} iconRight={ArrowRight}>
               View live status
             </Button>
             <Button

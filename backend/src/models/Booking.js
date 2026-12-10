@@ -1,4 +1,16 @@
+import crypto from 'crypto';
 import mongoose from 'mongoose';
+
+const BOOKING_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+export const generateBookingCode = () => {
+  const bytes = crypto.randomBytes(6);
+  let suffix = '';
+  for (let i = 0; i < 6; i += 1) {
+    suffix += BOOKING_CODE_ALPHABET[bytes[i] % BOOKING_CODE_ALPHABET.length];
+  }
+  return `BK-${suffix}`;
+};
 
 /**
  * Booking Schema — Represents a bedside/home care engagement requested by a customer.
@@ -7,6 +19,15 @@ import mongoose from 'mongoose';
  */
 const bookingSchema = new mongoose.Schema(
   {
+    bookingCode: {
+      type: String,
+      unique: true,
+      sparse: true,
+      uppercase: true,
+      trim: true,
+      index: true,
+      default: generateBookingCode,
+    },
     // Participant references
     customer: {
       type: mongoose.Schema.Types.ObjectId,

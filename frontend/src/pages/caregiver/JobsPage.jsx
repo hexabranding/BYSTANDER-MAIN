@@ -23,6 +23,7 @@ import {
   profileService,
   adaptBookingToJob,
   isMongoObjectId,
+  getBookingSlug,
   onBookingBroadcast,
   onBookingClaimed,
 } from '@/services'
@@ -692,7 +693,7 @@ export function JobsPage() {
                 <CardFooter className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs text-faint">Posted {relativeTime(job.postedAt)}</span>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button variant="ghost" size="xs" to={`/caregiver/jobs/${job.id}`}>
+                    <Button variant="ghost" size="xs" to={`/caregiver/jobs/${getBookingSlug(job)}`}>
                       Details
                     </Button>
                     {job.status === 'Open' ? (

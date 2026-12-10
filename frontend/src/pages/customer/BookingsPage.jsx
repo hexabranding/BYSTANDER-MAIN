@@ -20,7 +20,7 @@ import { Button } from '@/components/common/Button'
 import { Chip } from '@/components/common/Tabs'
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/common/States'
 import { RatingModal } from '@/components/booking/RatingModal'
-import { bookingService, reviewService, isMongoObjectId } from '@/services'
+import { bookingService, reviewService, isMongoObjectId, getBookingSlug } from '@/services'
 
 const STATUS_TABS = ['All', 'Pending', 'Confirmed', 'In Progress', 'Completed', 'Cancelled', 'Expired']
 const PHASES = ['All', 'Current', 'Upcoming', 'Previous']
@@ -281,7 +281,7 @@ export function BookingsPage() {
               Message
             </Button>
           ) : null}
-          <Button size="xs" variant="soft" icon={Eye} onClick={() => navigate(`/customer/bookings/${b.id}`)}>
+          <Button size="xs" variant="soft" icon={Eye} onClick={() => navigate(`/customer/bookings/${getBookingSlug(b)}`)}>
             View
           </Button>
         </div>
@@ -421,7 +421,7 @@ export function BookingsPage() {
               columns={columns}
               data={rows}
               keyExtractor={(row) => row.id}
-              onRowClick={(row) => navigate(`/customer/bookings/${row.id}`)}
+              onRowClick={(row) => navigate(`/customer/bookings/${getBookingSlug(row)}`)}
               initialSort={{ key: 'date', dir: 'desc' }}
               emptyTitle="No bookings found"
               emptyIcon={ClipboardList}
@@ -434,7 +434,7 @@ export function BookingsPage() {
                 key={b.id}
                 booking={b}
                 caregiverName={caregiverName(b.caregiverId, b)}
-                to={`/customer/bookings/${b.id}`}
+                to={`/customer/bookings/${getBookingSlug(b)}`}
                 actions={
                   <>
                     {canPay(b) ? (
@@ -452,7 +452,7 @@ export function BookingsPage() {
                         Message
                       </Button>
                     ) : null}
-                    <Button size="xs" variant="soft" icon={Eye} onClick={() => navigate(`/customer/bookings/${b.id}`)}>
+                    <Button size="xs" variant="soft" icon={Eye} onClick={() => navigate(`/customer/bookings/${getBookingSlug(b)}`)}>
                       View
                     </Button>
                   </>

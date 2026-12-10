@@ -24,7 +24,7 @@ import { BookingCard } from '@/components/booking/BookingCard'
 import { BookingTimeline, PriceBreakdown } from '@/components/common/TimelinePrice'
 import { CheckInOutModal } from '@/components/booking/CheckInOutModal'
 import { RatingModal, CUSTOMER_CRITERIA } from '@/components/booking/RatingModal'
-import { bookingService, reviewService } from '@/services'
+import { bookingService, reviewService, getBookingSlug } from '@/services'
 
 export const isPaidBooking = (b) =>
   ['paid', 'released', 'settled'].includes(String(b?.paymentStatus || '').toLowerCase())
@@ -376,7 +376,7 @@ export function BookingsPage() {
                 key={booking.id}
                 booking={{ ...booking, status: getCaretakerStatus(booking) }}
                 customerName={booking.customerName || booking.customer?.fullName || getCustomerById(booking.customerId)?.name || 'Customer'}
-                to={`/caregiver/bookings/${booking.id}`}
+                to={`/caregiver/bookings/${getBookingSlug(booking)}`}
                 actions={
                   <div className="flex w-full gap-2">
                     {canRate(booking) ? (

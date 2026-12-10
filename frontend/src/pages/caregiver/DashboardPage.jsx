@@ -33,6 +33,7 @@ import { ProgressBar } from '@/components/common/Tabs'
 import { ConfirmationDialog } from '@/components/common/ConfirmationDialog'
 import { EmptyState } from '@/components/common/States'
 import { bookingService } from '@/services/bookingService'
+import { getBookingSlug } from '@/services/adapters'
 import { financeService } from '@/services/financeService'
 import { notificationService } from '@/services/notificationService'
 
@@ -562,7 +563,7 @@ export function DashboardPage() {
                         </span>
                       </p>
                     </div>
-                    <Button variant="outline" size="xs" to={`/caregiver/jobs/${b.id}`}>
+                    <Button variant="outline" size="xs" to={`/caregiver/jobs/${getBookingSlug(b)}`}>
                       View
                     </Button>
                   </li>
@@ -775,7 +776,7 @@ export function DashboardPage() {
                     </p>
                   </CardBody>
                   <div className="flex gap-2 border-t border-line px-5 py-3.5">
-                    <Button variant="outline" size="sm" className="flex-1" to={`/caregiver/jobs/${job.id}`}>
+                    <Button variant="outline" size="sm" className="flex-1" to={`/caregiver/jobs/${getBookingSlug(job)}`}>
                       Details
                     </Button>
                     {hasApplied ? (

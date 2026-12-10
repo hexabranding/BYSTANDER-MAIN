@@ -35,6 +35,7 @@ import { CaregiverReviewsModal } from '@/components/caregiver/CaregiverReviewsMo
 import { CaregiverProfileModal } from '@/components/caregiver/CaregiverProfileModal'
 import { DirectCaregiverPicker } from '@/components/caregiver/DirectCaregiverPicker'
 import { bookingService } from '@/services/bookingService'
+import { getBookingSlug } from '@/services/adapters'
 
 export function AcceptedCaregiversPage() {
   useDocumentTitle('Accepted Caretakers')
@@ -151,7 +152,7 @@ export function AcceptedCaregiversPage() {
 
       setConfirmSelectTarget(null)
       // Navigate to confirmed booking details
-      navigate(`/customer/bookings/${bookingId}`)
+      navigate(`/customer/bookings/${getBookingSlug(booking)}`)
     } catch (err) {
       toast.error('Failed to confirm caretaker', {
         description: err.message || 'Server rejected the selection. Please try again.',
@@ -475,7 +476,7 @@ export function AcceptedCaregiversPage() {
             booking={targetExpiredBooking}
             onRequestSent={() => {
               loadBookings(false)
-              navigate(`/customer/bookings/${targetExpiredBooking.id || targetExpiredBooking._id}`)
+              navigate(`/customer/bookings/${getBookingSlug(targetExpiredBooking)}`)
             }}
           />
         </div>

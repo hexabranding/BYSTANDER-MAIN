@@ -797,18 +797,12 @@ export const getBookings = async (user, query = {}) => {
   };
 };
 
-/**
- * Retrieve a single booking with object-level authorization.
- */
-export const getBookingById = async (user, bookingId) => {
-  if (!mongoose.Types.ObjectId.isValid(bookingId)) {
-    const err = new Error('Booking not found');
-    err.statusCode = 404;
-    err.name = 'NotFoundError';
-    throw err;
-  }
+const BOOKING_CODE_REGEX = /^BK-[A-Z0-9]{4,12}$/i;
+const LEGACY_BOOKING_HEX_CODE_REGEX = /^BK-([0-9A-F]{6})$/i;
 
-  const booking = await Booking.findById(bookingId)
+const populateBookingDetails = (query) => {
+  if (!query || typeof query.populate !== 'function') return query;
+  return query
     .populate('customer', 'fullName email phone avatar')
     .populate([
       {
@@ -827,6 +821,50 @@ export const getBookingById = async (user, bookingId) => {
       },
     ])
     .populate('service', 'name slug category baseHourlyRate');
+};
+
+/**
+ * Retrieve a single booking with object-level authorization.
+ * Accepts either a MongoDB ObjectId or a public bookingCode (e.g. BK-9X4M2Q).
+ */
+export const getBookingById = async (user, bookingId) => {
+  const rawIdentifier = String(bookingId || '').trim();
+  const isObjectId = mongoose.Types.ObjectId.isValid(rawIdentifier);
+  const isBookingCode = BOOKING_CODE_REGEX.test(rawIdentifier);
+
+  if (!isObjectId && !isBookingCode) {
+    const err = new Error('Booking not found');
+    err.statusCode = 404;
+    err.name = 'NotFoundError';
+    throw err;
+  }
+
+  let booking = null;
+  if (isObjectId) {
+    booking = await populateBookingDetails(Booking.findById(rawIdentifier));
+  } else {
+    const normalizedCode = rawIdentifier.toUpperCase();
+    booking = await populateBookingDetails(Booking.findOne({ bookingCode: normalizedCode }));
+
+    // Fallback for legacy records created before stored bookingCode existed
+    if (!booking) {
+      const legacyMatch = normalizedCode.match(LEGACY_BOOKING_HEX_CODE_REGEX);
+      if (legacyMatch && typeof Booking.findOne === 'function') {
+        const suffix = legacyMatch[1];
+        booking = await populateBookingDetails(
+          Booking.findOne({
+            $expr: {
+              $regexMatch: {
+                input: { $toString: '$_id' },
+                regex: `${suffix}$`,
+                options: 'i',
+              },
+            },
+          }),
+        );
+      }
+    }
+  }
 
   if (!booking) {
     const err = new Error('Booking not found');

@@ -348,7 +348,7 @@ test('Booking Linked Emails - sends tailored confirmation emails to both custome
     assert.match(customerMail.html, /\+919800000002/);
     assert.match(customerMail.html, /Rihen &lt;Patient&gt;/);
     assert.match(customerMail.html, /Payment settlement/);
-    assert.match(customerMail.html, /https:\/\/bystandercare\.com\/customer\/bookings\/6b17e8a5f56bbfbe25a7c380/);
+    assert.match(customerMail.html, /https:\/\/bystandercare\.com\/customer\/bookings\/BK-A7C380/);
 
     assert.match(caretakerMail.subject, /BK-A7C380/);
     assert.match(caretakerMail.html, /Anurudhna028/);

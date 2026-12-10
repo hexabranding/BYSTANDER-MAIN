@@ -142,11 +142,18 @@ function useBadgeValues() {
 }
 
 const OBJECT_ID_REGEX = /^[0-9a-fA-F]{24}$/
+const BOOKING_CODE_REGEX = /^BK-[A-Z0-9]{4,12}$/i
 
 function formatTopbarTitle(pathname) {
   const segments = pathname.split('/').filter(Boolean)
   const lastSegment = segments[segments.length - 1] || 'dashboard'
   const prevSegment = segments[segments.length - 2] || ''
+
+  if (BOOKING_CODE_REGEX.test(lastSegment)) {
+    const code = lastSegment.toUpperCase()
+    if (prevSegment === 'jobs') return `Job ${code}`
+    return `Booking ${code}`
+  }
 
   if (OBJECT_ID_REGEX.test(lastSegment)) {
     if (prevSegment === 'bookings') return `Booking ${formatShortId(lastSegment)}`

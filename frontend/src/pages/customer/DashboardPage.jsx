@@ -32,6 +32,7 @@ import { EmptyState } from '@/components/common/States'
 import { RatingModal } from '@/components/booking/RatingModal'
 import { SosIncidentOverview, SosTimelineList } from '@/components/common/SosIncidentDetails'
 import { bookingService } from '@/services/bookingService'
+import { getBookingSlug } from '@/services/adapters'
 import { notificationService } from '@/services/notificationService'
 import { reviewService } from '@/services/reviewService'
 import { sosService } from '@/services/sosService'
@@ -318,7 +319,7 @@ export function DashboardPage() {
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <Button
-                to={`/customer/bookings/${expiredUnacceptedRequests[0].id}`}
+                to={`/customer/bookings/${getBookingSlug(expiredUnacceptedRequests[0])}`}
                 variant="primary"
                 size="sm"
                 iconRight={ArrowRight}
@@ -404,7 +405,7 @@ export function DashboardPage() {
                     </p>
                   </div>
                   <div className="flex shrink-0 gap-2">
-                    <Button to={`/customer/bookings/${active.id}`} variant="outline" size="sm">
+                    <Button to={`/customer/bookings/${getBookingSlug(active)}`} variant="outline" size="sm">
                       View booking
                     </Button>
                     <Button to="/customer/messages" size="sm" icon={MessageSquare}>
@@ -455,7 +456,7 @@ export function DashboardPage() {
                   return (
                     <Link
                       key={b.id}
-                      to={`/customer/bookings/${b.id}`}
+                      to={`/customer/bookings/${getBookingSlug(b)}`}
                       className="flex items-center gap-4 px-5 py-4 transition hover:bg-mint-50/60"
                     >
                       <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-mint-100 text-primary-700">
@@ -515,7 +516,7 @@ export function DashboardPage() {
                       <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-success-50 text-success-700">
                         <CheckCircle2 className="h-5 w-5" />
                       </span>
-                      <Link to={`/customer/bookings/${b.id}`} className="min-w-0 flex-1">
+                      <Link to={`/customer/bookings/${getBookingSlug(b)}`} className="min-w-0 flex-1">
                         <p className="truncate text-sm font-bold text-ink">{b.service}</p>
                         <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted">
                           <span className="inline-flex items-center gap-1">

@@ -33,7 +33,7 @@ import { ConfirmationDialog } from '@/components/common/ConfirmationDialog'
 import { BookingTimeline } from '@/components/common/TimelinePrice'
 import { CheckInOutModal } from '@/components/booking/CheckInOutModal'
 import { RatingModal, CUSTOMER_CRITERIA } from '@/components/booking/RatingModal'
-import { bookingService, reviewService, adaptBookingToJob, isMongoObjectId } from '@/services'
+import { bookingService, reviewService, adaptBookingToJob, isBookingRouteId } from '@/services'
 
 export function JobDetailsPage() {
   const { id } = useParams()
@@ -45,12 +45,12 @@ export function JobDetailsPage() {
   const caregiver = caregivers?.find((c) => c.id === myId) || caregivers?.[0]
 
   const [realBooking, setRealBooking] = useState(null)
-  const [loading, setLoading] = useState(Boolean(id && isMongoObjectId(id)))
+  const [loading, setLoading] = useState(Boolean(id && isBookingRouteId(id)))
   const [error, setError] = useState(null)
   const [actionLoading, setActionLoading] = useState(false)
 
   const fetchRealBooking = useCallback(async () => {
-    if (!id || !isMongoObjectId(id)) return
+    if (!id || !isBookingRouteId(id)) return
     setLoading(true)
     setError(null)
     try {
@@ -79,7 +79,7 @@ export function JobDetailsPage() {
     return bookings?.find((b) => b.id === id)
   }, [realBooking, bookings, id])
 
-  useDocumentTitle(job ? `Job ${job.displayId || job.id}` : booking ? `Booking ${booking.ref || booking.id}` : 'Job details')
+  useDocumentTitle(job ? `Job ${job.shortId || job.displayId || job.id}` : booking ? `Booking ${booking.shortId || booking.ref || booking.id}` : 'Job details')
 
   const [dialog, setDialog] = useState(null)
   const [checkFlow, setCheckFlow] = useState(null)

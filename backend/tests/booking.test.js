@@ -921,6 +921,59 @@ test('Step 7 - 12: getBookingById enforces strict object-level participant autho
   }
 });
 
+test('Step 7 - 12B: getBookingById resolves stored bookingCode, legacy 6-hex code fallback, and generates opaque codes', async () => {
+  const { generateBookingCode } = await import('../src/models/Booking.js');
+  const code1 = generateBookingCode();
+  const code2 = generateBookingCode();
+  assert.match(code1, /^BK-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/);
+  assert.match(code2, /^BK-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/);
+
+  const customerId = new mongoose.Types.ObjectId().toString();
+  const bookingId = new mongoose.Types.ObjectId().toString();
+  const originalFindOne = Booking.findOne;
+
+  try {
+    const mockBooking = {
+      _id: bookingId,
+      bookingCode: 'BK-9X4M2Q',
+      customer: { _id: customerId, fullName: 'Client' },
+      caregiver: null,
+      caregiverUser: null,
+      status: 'confirmed',
+    };
+
+    const queries = [];
+    Booking.findOne = (query) => {
+      queries.push(query);
+      const matched =
+        query?.bookingCode === 'BK-9X4M2Q' || query?.$expr?.$regexMatch?.regex === `${bookingId.slice(-6).toUpperCase()}$`;
+      return {
+        populate() {
+          return this;
+        },
+        then(resolve, reject) {
+          return Promise.resolve(matched ? mockBooking : null).then(resolve, reject);
+        },
+      };
+    };
+
+    const byCode = await bookingService.getBookingById({ _id: customerId, role: 'customer' }, 'bk-9x4m2q');
+    assert.equal(byCode._id, bookingId);
+    assert.equal(queries[0].bookingCode, 'BK-9X4M2Q');
+
+    const legacyCode = `BK-${bookingId.slice(-6).toUpperCase()}`;
+    const byLegacy = await bookingService.getBookingById({ _id: customerId, role: 'customer' }, legacyCode);
+    assert.equal(byLegacy._id, bookingId);
+
+    await assert.rejects(
+      () => bookingService.getBookingById({ _id: customerId, role: 'customer' }, 'invalid-slug'),
+      (err) => err.statusCode === 404,
+    );
+  } finally {
+    Booking.findOne = originalFindOne;
+  }
+});
+
 // -----------------------------------------------------------------------------
 // Test 13: Booking Acceptance Lifecycle & Serialized Concurrency (acceptBooking)
 // -----------------------------------------------------------------------------

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 
 const MONGO_OBJECT_ID_REGEX = /^[0-9a-fA-F]{24}$/
+const BOOKING_CODE_REGEX = /^BK-[A-Z0-9]{4,12}$/i
 
 /**
  * Checks whether an ID string is a valid 24-character hexadecimal MongoDB ObjectId.
@@ -29,6 +30,36 @@ const MONGO_OBJECT_ID_REGEX = /^[0-9a-fA-F]{24}$/
 export const isMongoObjectId = (id) => {
   if (!id || typeof id !== 'string') return false
   return MONGO_OBJECT_ID_REGEX.test(id.trim())
+}
+
+/**
+ * Checks whether a value is a public Bystander booking code (e.g. BK-9X4M2Q).
+ * @param {any} code
+ * @returns {boolean}
+ */
+export const isBookingCode = (code) => {
+  if (!code || typeof code !== 'string') return false
+  return BOOKING_CODE_REGEX.test(code.trim())
+}
+
+/**
+ * Checks whether a route parameter can identify a booking (ObjectId or BK- code).
+ * @param {any} idOrCode
+ * @returns {boolean}
+ */
+export const isBookingRouteId = (idOrCode) => isMongoObjectId(idOrCode) || isBookingCode(idOrCode)
+
+/**
+ * Returns the canonical public URL slug for a booking (prefers stored bookingCode).
+ * @param {Object} booking
+ * @returns {string}
+ */
+export const getBookingSlug = (booking) => {
+  if (!booking || typeof booking !== 'object') return ''
+  const code = String(booking.bookingCode || booking.shortId || '').trim()
+  if (isBookingCode(code)) return code.toUpperCase()
+  const rawId = String(booking.id || booking._id || '').trim()
+  return isMongoObjectId(rawId) ? `BK-${rawId.slice(-6).toUpperCase()}` : rawId
 }
 
 /**
@@ -439,10 +470,12 @@ export const adaptBooking = (raw) => {
   if (!raw || typeof raw !== 'object') return raw
 
   const id = String(raw._id || raw.id || '')
-  const shortId = isMongoObjectId(id) ? `BK-${id.slice(-6).toUpperCase()}` : id
+  const storedBookingCode = String(raw.bookingCode || '').trim().toUpperCase()
+  const shortId = storedBookingCode || (isMongoObjectId(id) ? `BK-${id.slice(-6).toUpperCase()}` : id)
   const ref =
     raw.bookingReference ||
     raw.ref ||
+    storedBookingCode ||
     (isMongoObjectId(id) ? `CM-${id.slice(-6).toUpperCase()}` : id)
 
   const normalizedStatus = normalizeBookingStatus(raw.status)
@@ -549,6 +582,7 @@ export const adaptBooking = (raw) => {
     ...raw,
     id,
     shortId,
+    bookingCode: storedBookingCode || shortId,
     _id: raw._id ? String(raw._id) : (isMongoObjectId(id) ? id : undefined),
     ref,
     bookingReference: ref,
@@ -1790,7 +1824,8 @@ export const adaptBookingToJob = (raw, currentUserId) => {
   return {
     ...b,
     id,
-    shortId: b.shortId || (isMongoObjectId(id) ? `BK-${id.slice(-6).toUpperCase()}` : id),
+    shortId: b.bookingCode || b.shortId || (isMongoObjectId(id) ? `BK-${id.slice(-6).toUpperCase()}` : id),
+    bookingCode: b.bookingCode || b.shortId || '',
     displayId,
     bookingId: id,
     service: b.service || b.serviceName || 'Bedside Care',
@@ -1829,6 +1864,9 @@ export const adaptBookingToJob = (raw, currentUserId) => {
 
 export default {
   isMongoObjectId,
+  isBookingCode,
+  isBookingRouteId,
+  getBookingSlug,
   resolveServiceIcon,
   resolveServiceImage,
   adaptWeeklyScheduleToWeekAvailability,

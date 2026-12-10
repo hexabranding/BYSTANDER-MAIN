@@ -437,7 +437,8 @@ export const sendBookingLinkedEmails = async ({ booking, clientOrigin } = {}) =>
     .replace(/\/$/, '');
 
   const bookingId = String(booking._id || booking.id || '');
-  const bookingRef = bookingId ? `BK-${bookingId.slice(-6).toUpperCase()}` : 'BK-CONFIRMED';
+  const bookingRef = String(booking.bookingCode || '').trim().toUpperCase()
+    || (bookingId ? `BK-${bookingId.slice(-6).toUpperCase()}` : 'BK-CONFIRMED');
   const serviceName = booking.serviceName || booking.service?.name || 'Home Care Service';
   const careSetting = booking.location?.careSetting || 'Home Care';
   const scheduleLabel = formatBookingSchedule(booking);
@@ -494,7 +495,8 @@ export const sendBookingLinkedEmails = async ({ booking, clientOrigin } = {}) =>
       { label: 'Rate & Total', value: pricingLabel },
     ];
 
-    const customerUrl = `${origin}/customer/bookings/${bookingId}`;
+    const customerSlug = bookingRef !== 'BK-CONFIRMED' ? bookingRef : bookingId;
+    const customerUrl = `${origin}/customer/bookings/${customerSlug}`;
     const customerBodyHtml = `
       <h2 style="margin: 0 0 10px 0; font-size: 19px; font-weight: 700; color: #172b3a;">Caretaker Assigned & Booking Confirmed</h2>
       <p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.6; color: #475569;">

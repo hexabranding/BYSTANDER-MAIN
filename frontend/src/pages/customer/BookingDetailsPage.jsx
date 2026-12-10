@@ -837,12 +837,16 @@ export function BookingDetailsPage() {
                 <p className="text-sm font-bold text-amber-950">
                   {booking.status === 'Completed'
                     ? 'Service Completed — Payment Due'
-                    : `Payment Pending (${booking.status})`}
+                    : booking.status === 'In Progress'
+                      ? 'Service Started — Payment Settlement Required'
+                      : `Payment Pending (${booking.status})`}
                 </p>
                 <p className="mt-0.5 text-xs text-amber-800">
                   {booking.status === 'Completed'
                     ? `Your caretaker has finished the shift. Please pay ${formatCurrency(booking.total)} via UPI, Card, or Net Banking to settle the shift.`
-                    : `Payment is currently pending for this service. Choose UPI, Card, or Net Banking to pay ${formatCurrency(booking.total)} into protected escrow.`}
+                    : booking.status === 'In Progress'
+                      ? `Your caretaker has checked in. Please complete ${formatCurrency(booking.total)} via UPI, Card, or Net Banking before shift completion (check-out OTP).`
+                      : `Payment is currently pending for this service. Choose UPI, Card, or Net Banking to pay ${formatCurrency(booking.total)} into protected escrow.`}
                 </p>
               </div>
             </div>
@@ -1248,7 +1252,9 @@ export function BookingDetailsPage() {
 
                     <p className="mt-1.5 text-sm leading-relaxed text-muted">
                       {hasCheckedIn
-                        ? 'When the caregiver concludes their shift, request your check-out OTP and share it with them to finalize the visit.'
+                        ? canPay
+                          ? 'Complete payment settlement first to unlock your check-out OTP and finish the care visit.'
+                          : 'When the caregiver concludes their shift, request your check-out OTP and share it with them to finalize the visit.'
                         : booking.status === 'Confirmed'
                           ? 'Share the 6-digit code with your caregiver when they arrive at the address. This confirms attendance securely.'
                           : 'Your booking is awaiting caretaker confirmation. Once accepted, you can generate your check-in OTP code here.'}
@@ -1288,35 +1294,46 @@ export function BookingDetailsPage() {
                       ) : null}
 
                       {hasCheckedIn && !hasCheckedOut ? (
-                        <>
+                        canPay ? (
                           <Button
                             size="sm"
-                            icon={QrCode}
-                            loading={otpLoading}
-                            disabled={cooldownSeconds > 0}
-                            onClick={handleRequestCheckOutOtp}
+                            icon={ShieldCheck}
+                            onClick={() => setPayOpen(true)}
+                            disabled={paying}
                           >
-                            {cooldownSeconds > 0
-                              ? `Wait ${cooldownSeconds}s`
-                              : otpData?.otp
-                                ? 'Refresh check-out code'
-                                : 'Generate check-out code'}
+                            {paying ? 'Processing…' : `Pay ${formatCurrency(booking.total)} to Unlock Check-Out`}
                           </Button>
-                          {otpData?.otp ? (
+                        ) : (
+                          <>
                             <Button
                               size="sm"
-                              variant="outline"
-                              onClick={() => {
-                                navigator.clipboard
-                                  ?.writeText(otpData.otp)
-                                  .then(() => toast.success('Check-out OTP copied'))
-                                  .catch(() => toast.error('Could not copy OTP'))
-                              }}
+                              icon={QrCode}
+                              loading={otpLoading}
+                              disabled={cooldownSeconds > 0}
+                              onClick={handleRequestCheckOutOtp}
                             >
-                              Copy code
+                              {cooldownSeconds > 0
+                                ? `Wait ${cooldownSeconds}s`
+                                : otpData?.otp
+                                  ? 'Refresh check-out code'
+                                  : 'Generate check-out code'}
                             </Button>
-                          ) : null}
-                        </>
+                            {otpData?.otp ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  navigator.clipboard
+                                    ?.writeText(otpData.otp)
+                                    .then(() => toast.success('Check-out OTP copied'))
+                                    .catch(() => toast.error('Could not copy OTP'))
+                                }}
+                              >
+                                Copy code
+                              </Button>
+                            ) : null}
+                          </>
+                        )
                       ) : null}
                     </div>
                   </div>

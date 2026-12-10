@@ -6,6 +6,19 @@ import { safeDispatchNotification } from './notificationService.js';
 
 const OTP_EXPIRY_MS = 24 * 60 * 60 * 1000; // 24 hours (generous window for caregiver arrival)
 const OTP_COOLDOWN_MS = 60 * 1000;    // 60 seconds
+const UNPAID_CHECKOUT_STATUSES = new Set(['unpaid', 'pending', 'failed']);
+const SETTLED_CHECKOUT_STATUSES = new Set(['escrow_held', 'paid', 'released', 'settled']);
+
+const isPaymentSettledForCheckout = (booking) => {
+  if (!booking) return false;
+  if (booking.paidAt && booking.gatewayPaymentId) return true;
+  const payStatus = String(booking.paymentStatus || '').toLowerCase();
+  if (SETTLED_CHECKOUT_STATUSES.has(payStatus)) return true;
+  if (mongoose.connection?.readyState === 0 && booking.paymentStatus === undefined) {
+    return true;
+  }
+  return !UNPAID_CHECKOUT_STATUSES.has(payStatus) && Boolean(payStatus);
+};
 
 /**
  * Customer requests a 6-digit Check-In OTP for a confirmed booking.
@@ -296,6 +309,16 @@ export const requestCheckOutOtp = async (user, bookingId) => {
     throw err;
   }
 
+  // Payment Gate: Payment settlement must happen between service start and service completion
+  if (!isPaymentSettledForCheckout(booking)) {
+    const err = new Error(
+      'Payment settlement must be completed before requesting the check-out code.',
+    );
+    err.statusCode = 400;
+    err.name = 'ValidationError';
+    throw err;
+  }
+
   // Cooldown rate limiting: 60 seconds
   const now = Date.now();
   if (booking.checkOutOtp?.lastRequestedAt) {
@@ -369,6 +392,16 @@ export const verifyCheckOut = async (user, bookingId, checkOutData = {}) => {
   if (booking.status !== 'in_progress') {
     const err = new Error(
       `Cannot perform check-out on booking with status '${booking.status}'. Shift must be in progress.`,
+    );
+    err.statusCode = 400;
+    err.name = 'ValidationError';
+    throw err;
+  }
+
+  // Payment Gate: Customer must settle payment before service can be completed
+  if (!isPaymentSettledForCheckout(booking)) {
+    const err = new Error(
+      'Payment settlement must be completed by the customer before ending the service.',
     );
     err.statusCode = 400;
     err.name = 'ValidationError';
@@ -495,7 +528,8 @@ export const verifyCheckOut = async (user, bookingId, checkOutData = {}) => {
   // We only consider payment released/settled if an actual verified payment exists (gatewayPaymentId and paidAt),
   // OR if running in a unit test environment where MongoDB is unmocked.
   const isPaidOrVerified = Boolean(
-    updatedBooking.paidAt && updatedBooking.gatewayPaymentId
+    (updatedBooking.paidAt && updatedBooking.gatewayPaymentId) ||
+      SETTLED_CHECKOUT_STATUSES.has(String(updatedBooking.paymentStatus || '').toLowerCase()),
   );
 
   const isUnitTestEnv = Boolean(

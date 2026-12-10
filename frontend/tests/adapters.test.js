@@ -6,6 +6,7 @@ import {
   adaptWeeklyScheduleToWeekAvailability,
   adaptService,
   adaptCaregiver,
+  buildBookingTimeline,
 } from '../src/services/adapters.js'
 import {
   Activity,
@@ -170,5 +171,43 @@ describe('Step 12C - API-to-UI Data Adapters', () => {
     assert.strictEqual(adapted.verified, false)
     assert.strictEqual(adapted.verificationStatus, 'pending')
     assert.deepStrictEqual(adapted.badges, ['Verification Pending'])
+  })
+
+  it('7. Places Payment settlement between Service started and Service completed in booking timeline', () => {
+    const unpaidInProgress = buildBookingTimeline(
+      {
+        createdAt: '2026-12-10T08:00:00.000Z',
+        acceptedAt: '2026-12-10T08:15:00.000Z',
+        checkIn: { at: '2026-12-10T09:00:00.000Z' },
+        paymentStatus: 'unpaid',
+      },
+      'In Progress',
+    )
+
+    assert.strictEqual(unpaidInProgress.length, 5)
+    assert.strictEqual(unpaidInProgress[2].label, 'Service started')
+    assert.strictEqual(unpaidInProgress[2].status, 'completed')
+    assert.strictEqual(unpaidInProgress[3].status, 'active')
+    assert.strictEqual(unpaidInProgress[3].needsPayment, true)
+    assert.strictEqual(unpaidInProgress[4].label, 'Service completed')
+    assert.strictEqual(unpaidInProgress[4].status, 'upcoming')
+
+    const paidEscrowInProgress = buildBookingTimeline(
+      {
+        createdAt: '2026-12-10T08:00:00.000Z',
+        acceptedAt: '2026-12-10T08:15:00.000Z',
+        checkIn: { at: '2026-12-10T09:00:00.000Z' },
+        paymentStatus: 'escrow_held',
+        paidAt: '2026-12-10T09:30:00.000Z',
+        gatewayPaymentId: 'pay_test_123',
+      },
+      'In Progress',
+    )
+
+    assert.strictEqual(paidEscrowInProgress[3].label, 'Payment secured in escrow')
+    assert.strictEqual(paidEscrowInProgress[3].status, 'completed')
+    assert.strictEqual(paidEscrowInProgress[3].needsPayment, false)
+    assert.strictEqual(paidEscrowInProgress[4].label, 'Service completed')
+    assert.strictEqual(paidEscrowInProgress[4].status, 'upcoming')
   })
 })

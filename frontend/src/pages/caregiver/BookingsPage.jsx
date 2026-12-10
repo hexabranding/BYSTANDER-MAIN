@@ -29,6 +29,10 @@ import { bookingService, reviewService } from '@/services'
 export const isPaidBooking = (b) =>
   ['paid', 'released', 'settled'].includes(String(b?.paymentStatus || '').toLowerCase())
 
+export const hasSettledPaymentForCheckout = (b) =>
+  ['escrow_held', 'paid', 'released', 'settled'].includes(String(b?.paymentStatus || '').toLowerCase()) ||
+  Boolean(b?.paidAt && b?.gatewayPaymentId)
+
 export const getCaretakerStatus = (b) => {
   if ((b?.status === 'Completed' || b?.status === 'completed') && !isPaidBooking(b)) {
     return 'Payment Pending'
@@ -449,9 +453,21 @@ export function BookingsPage() {
               </Button>
             ) : null}
             {selected?.status === 'In Progress' ? (
-              <Button variant="primary" icon={LogOut} onClick={() => openCheckFlow(selected, 'checkout')}>
-                Check out & complete
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {!hasSettledPaymentForCheckout(selected) ? (
+                  <span className="text-xs font-semibold text-amber-700">
+                    Awaiting customer payment before check-out
+                  </span>
+                ) : null}
+                <Button
+                  variant="primary"
+                  icon={LogOut}
+                  disabled={!hasSettledPaymentForCheckout(selected)}
+                  onClick={() => openCheckFlow(selected, 'checkout')}
+                >
+                  {hasSettledPaymentForCheckout(selected) ? 'Check out & complete' : 'Awaiting payment'}
+                </Button>
+              </div>
             ) : null}
             {selected?.status === 'Completed' && canRate(selected) ? (
               <Button

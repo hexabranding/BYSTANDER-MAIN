@@ -558,22 +558,39 @@ export function JobDetailsPage() {
         </div>
       ) : null}
 
-      {booking.status === 'In Progress' ? (
-        <div className="flex flex-col gap-3 rounded-card border border-accent-200 bg-gradient-to-br from-accent-50 to-white p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-100 text-accent-600">
-              <PlayCircle className="h-5 w-5" />
-            </span>
-            <div>
-              <p className="font-display text-sm font-bold text-accent-600">Service in progress</p>
-              <p className="mt-0.5 text-sm text-accent-600/90">Mark the shift complete once the handover is done.</p>
+      {booking.status === 'In Progress' ? (() => {
+        const paymentSettled =
+          ['escrow_held', 'paid', 'released', 'settled'].includes(String(booking.paymentStatus || '').toLowerCase()) ||
+          Boolean(booking.paidAt && booking.gatewayPaymentId)
+        return (
+          <div className="flex flex-col gap-3 rounded-card border border-accent-200 bg-gradient-to-br from-accent-50 to-white p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-100 text-accent-600">
+                <PlayCircle className="h-5 w-5" />
+              </span>
+              <div>
+                <p className="font-display text-sm font-bold text-accent-600">
+                  {paymentSettled ? 'Service in progress' : 'Service in progress · Awaiting payment'}
+                </p>
+                <p className="mt-0.5 text-sm text-accent-600/90">
+                  {paymentSettled
+                    ? 'Payment is settled. Mark the shift complete once the handover is done.'
+                    : 'Customer must complete payment settlement before you can check out and complete this shift.'}
+                </p>
+              </div>
             </div>
+            <Button
+              variant="primary"
+              size="sm"
+              icon={LogOut}
+              disabled={!paymentSettled}
+              onClick={() => setCheckFlow({ mode: 'checkout', booking })}
+            >
+              {paymentSettled ? 'Check out & complete' : 'Awaiting payment'}
+            </Button>
           </div>
-          <Button variant="primary" size="sm" icon={LogOut} onClick={() => setCheckFlow({ mode: 'checkout', booking })}>
-            Check out & complete
-          </Button>
-        </div>
-      ) : null}
+        )
+      })() : null}
 
       {booking.status === 'Completed' && !booking.caregiverRating ? (
         <div className="flex flex-col gap-3 rounded-card border border-success-500/30 bg-success-50 p-5 sm:flex-row sm:items-center sm:justify-between">

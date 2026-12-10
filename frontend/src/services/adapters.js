@@ -370,6 +370,11 @@ export const buildBookingTimeline = (raw, normalizedStatus) => {
   const isCompleted = normalizedStatus === 'Completed'
   const isCancelled = normalizedStatus === 'Cancelled'
   const isRejected = normalizedStatus === 'Rejected'
+  const payLower = String(raw.paymentStatus || '').toLowerCase()
+  const isPaymentSettled =
+    ['escrow_held', 'released', 'settled', 'paid'].includes(payLower) ||
+    Boolean(raw.paidAt && raw.gatewayPaymentId)
+  const needsPayment = isInProgressOrLater && !isPaymentSettled
 
   const timeline = [
     { label: 'Booking requested', status: 'completed', at: createdAt },
@@ -386,27 +391,23 @@ export const buildBookingTimeline = (raw, normalizedStatus) => {
       location: raw.checkIn?.location || null,
     },
     {
+      label: isPaymentSettled
+        ? payLower === 'escrow_held' && !isCompleted
+          ? 'Payment secured in escrow'
+          : 'Payment settled'
+        : isInProgressOrLater
+          ? 'Payment settlement (Pay now to complete shift)'
+          : 'Payment settlement',
+      status: isPaymentSettled ? 'completed' : isInProgressOrLater ? 'active' : 'upcoming',
+      at: isPaymentSettled ? raw.paidAt || checkInAt || checkOutAt || new Date().toISOString() : null,
+      needsPayment,
+    },
+    {
       label: 'Service completed',
       status: isCompleted ? 'completed' : 'upcoming',
       at: checkOutAt,
       selfieUrl: raw.checkOut?.selfieUrl || null,
       location: raw.checkOut?.location || null,
-    },
-    {
-      label: ['released', 'settled', 'paid'].includes(String(raw.paymentStatus || '').toLowerCase())
-        ? 'Payment settled'
-        : isCompleted
-          ? 'Payment due (Pay now to settle)'
-          : 'Payment settlement',
-      status: ['released', 'settled', 'paid'].includes(String(raw.paymentStatus || '').toLowerCase())
-        ? 'completed'
-        : isCompleted
-          ? 'active'
-          : 'upcoming',
-      at: ['released', 'settled', 'paid'].includes(String(raw.paymentStatus || '').toLowerCase())
-        ? raw.paidAt || checkOutAt || new Date().toISOString()
-        : null,
-      needsPayment: isCompleted && !['released', 'settled', 'paid'].includes(String(raw.paymentStatus || '').toLowerCase()),
     },
   ]
 

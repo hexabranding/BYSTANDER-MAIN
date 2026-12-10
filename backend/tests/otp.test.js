@@ -465,8 +465,42 @@ test('Step 9 - 5: Check-out OTP workflow transitions booking from in_progress to
       },
     );
 
-    // 2. Customer generates check-out OTP for in_progress booking
+    // 1.5 Cannot request or verify check-out OTP if booking payment is unpaid/pending -> 400
     mockBooking.status = 'in_progress';
+    mockBooking.paymentStatus = 'unpaid';
+    await assert.rejects(
+      async () => {
+        await otpService.requestCheckOutOtp(
+          { _id: customerId, role: 'customer' },
+          bookingId,
+        );
+      },
+      (err) => {
+        assert.equal(err.statusCode, 400);
+        assert.ok(err.message.includes('Payment settlement must be completed'));
+        return true;
+      },
+    );
+
+    mockBooking.paymentStatus = 'pending';
+    await assert.rejects(
+      async () => {
+        await otpService.verifyCheckOut(
+          { _id: caregiverUserId, role: 'caregiver' },
+          bookingId,
+          { otp: '123456' },
+        );
+      },
+      (err) => {
+        assert.equal(err.statusCode, 400);
+        assert.ok(err.message.includes('Payment settlement must be completed'));
+        return true;
+      },
+    );
+
+    // 2. Customer generates check-out OTP for in_progress booking once payment is settled
+    mockBooking.status = 'in_progress';
+    mockBooking.paymentStatus = 'escrow_held';
     const otpRes = await otpService.requestCheckOutOtp(
       { _id: customerId, role: 'customer' },
       bookingId,

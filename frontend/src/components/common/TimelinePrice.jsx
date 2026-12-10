@@ -72,7 +72,7 @@ export function BookingTimeline({ steps = [], className, onPay, payLoading = fal
                   </p>
                 ) : (
                   <p className={cn('mt-0.5 text-xs', active ? 'text-amber-600 font-medium' : 'text-faint')}>
-                    {step.needsPayment ? 'Shift completed — customer payment settlement required' : 'Pending'}
+                    {step.needsPayment ? 'Service started — payment settlement required before service completion' : 'Pending'}
                   </p>
                 )}
                 {step.note ? <p className="mt-1 text-xs leading-relaxed text-muted">{step.note}</p> : null}

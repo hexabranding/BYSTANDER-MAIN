@@ -6,7 +6,7 @@ import mongoose from 'mongoose';
 import app from '../src/server.js';
 import * as authService from '../src/services/authService.js';
 import * as contactService from '../src/services/contactService.js';
-import { escapeHtml } from '../src/services/emailService.js';
+import { escapeHtml, sendBookingLinkedEmails } from '../src/services/emailService.js';
 import { User, PasswordResetToken, ContactEnquiry } from '../src/models/index.js';
 import { comparePassword, generateToken } from '../src/utils/auth.js';
 
@@ -268,5 +268,98 @@ test('Contact Enquiry - 2: POST /api/contact validates inputs and returns 201 wi
     ContactEnquiry.find = origFind;
     ContactEnquiry.countDocuments = origCountDocuments;
     User.findById = origUserFindById;
+  }
+});
+
+test('Booking Linked Emails - sends tailored confirmation emails to both customer and caretaker', async () => {
+  const origFetch = globalThis.fetch;
+  const origNodeEnv = process.env.NODE_ENV;
+  const origResendKey = process.env.RESEND_API_KEY;
+  const dispatched = [];
+
+  try {
+    process.env.NODE_ENV = 'production';
+    process.env.RESEND_API_KEY = 're_test_key_placeholder';
+    globalThis.fetch = async (url, init) => {
+      dispatched.push(JSON.parse(init.body));
+      return {
+        ok: true,
+        json: async () => ({ id: `email_${dispatched.length}` }),
+      };
+    };
+
+    const booking = {
+      _id: '6b17e8a5f56bbfbe25a7c380',
+      serviceName: 'Patient Monitoring',
+      hourlyRate: 200,
+      totalHours: 2,
+      totalAmount: 400,
+      startDateTime: '2026-12-08T12:00:00.000Z',
+      endDateTime: '2026-12-08T14:00:00.000Z',
+      timezone: 'Asia/Kolkata',
+      location: {
+        careSetting: 'Home Care',
+        street: '14 MG Road',
+        addressLine: 'Devi Apartments',
+        area: 'Mini Bypass',
+        city: 'Kozhikode',
+        pincode: '673001',
+      },
+      patientDetails: {
+        name: 'Rihen <Patient>',
+        age: 34,
+        specialInstructions: 'Check vitals every hour',
+      },
+      customer: {
+        fullName: 'Anurudhna028',
+        email: 'customer@example.com',
+        phone: '+919800000001',
+      },
+      caregiver: {
+        qualification: 'Certified Elder Care Giver',
+        experienceYears: 4,
+        rating: 4.5,
+        hourlyRate: 200,
+        user: {
+          fullName: 'Jonny Caretaker',
+          email: 'caretaker@example.com',
+          phone: '+919800000002',
+        },
+      },
+    };
+
+    const res = await sendBookingLinkedEmails({
+      booking,
+      clientOrigin: 'https://bystandercare.com',
+    });
+
+    assert.equal(res.customerResult?.success, true);
+    assert.equal(res.caregiverResult?.success, true);
+    assert.equal(dispatched.length, 2);
+
+    const customerMail = dispatched.find((m) => m.to[0] === 'customer@example.com');
+    const caretakerMail = dispatched.find((m) => m.to[0] === 'caretaker@example.com');
+    assert.ok(customerMail, 'Customer email must be dispatched');
+    assert.ok(caretakerMail, 'Caretaker email must be dispatched');
+
+    assert.match(customerMail.subject, /BK-A7C380/);
+    assert.match(customerMail.html, /Jonny Caretaker/);
+    assert.match(customerMail.html, /Certified Elder Care Giver/);
+    assert.match(customerMail.html, /\+919800000002/);
+    assert.match(customerMail.html, /Rihen &lt;Patient&gt;/);
+    assert.match(customerMail.html, /Payment settlement/);
+    assert.match(customerMail.html, /https:\/\/bystandercare\.com\/customer\/bookings\/6b17e8a5f56bbfbe25a7c380/);
+
+    assert.match(caretakerMail.subject, /BK-A7C380/);
+    assert.match(caretakerMail.html, /Anurudhna028/);
+    assert.match(caretakerMail.html, /\+919800000001/);
+    assert.match(caretakerMail.html, /14 MG Road, Devi Apartments, Mini Bypass, Kozhikode, 673001/);
+    assert.match(caretakerMail.html, /Check vitals every hour/);
+    assert.match(caretakerMail.html, /https:\/\/bystandercare\.com\/caregiver\/bookings/);
+  } finally {
+    globalThis.fetch = origFetch;
+    process.env.NODE_ENV = origNodeEnv;
+    if (origResendKey === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = origResendKey;
   }
 });

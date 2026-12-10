@@ -365,3 +365,233 @@ export const sendContactEnquiryEmails = async ({ enquiry }) => {
       : '',
   };
 };
+
+const renderDetailRows = (rows) =>
+  rows
+    .filter((row) => row && row.value !== undefined && row.value !== null && String(row.value).trim() !== '')
+    .map(
+      (row, idx) => `
+      <tr${idx % 2 === 0 ? ' style="background-color: #f8fafc;"' : ''}>
+        <td style="font-size: 12px; font-weight: 700; color: #64748b; width: 140px; padding: 9px 12px; border-bottom: 1px solid #e2e8f0; vertical-align: top;">${escapeHtml(row.label)}</td>
+        <td style="font-size: 13px; ${row.accent ? 'font-weight: 700; color: #0f766e;' : 'color: #172b3a;'} padding: 9px 12px; border-bottom: 1px solid #e2e8f0; vertical-align: top;">${escapeHtml(row.value)}</td>
+      </tr>`,
+    )
+    .join('');
+
+const formatBookingSchedule = (booking) => {
+  const timeZone = booking?.timezone || 'Asia/Kolkata';
+  const start = booking?.startDateTime ? new Date(booking.startDateTime) : null;
+  const end = booking?.endDateTime ? new Date(booking.endDateTime) : null;
+
+  if (!start || Number.isNaN(start.getTime())) {
+    return 'Scheduled date pending';
+  }
+
+  try {
+    const datePart = new Intl.DateTimeFormat('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone,
+    }).format(start);
+    const startTime = new Intl.DateTimeFormat('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      timeZone,
+    }).format(start);
+    const endTime =
+      end && !Number.isNaN(end.getTime())
+        ? new Intl.DateTimeFormat('en-IN', {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: true,
+            timeZone,
+          }).format(end)
+        : '';
+    return endTime ? `${datePart} · ${startTime} – ${endTime}` : `${datePart} · ${startTime}`;
+  } catch {
+    return start.toISOString();
+  }
+};
+
+const formatBookingAddress = (location, { full = false } = {}) => {
+  if (!location || typeof location !== 'object') return '';
+  const parts = full
+    ? [location.street, location.addressLine, location.area, location.city, location.district, location.state, location.pincode]
+    : [location.addressLine, location.area, location.city];
+  return [...new Set(parts.map((p) => String(p || '').trim()).filter(Boolean))].join(', ');
+};
+
+/**
+ * Sends booking-linked confirmation emails to both the customer and the assigned caretaker
+ * when a booking transitions to `confirmed` (Caretaker assigned).
+ */
+export const sendBookingLinkedEmails = async ({ booking, clientOrigin } = {}) => {
+  if (!booking) {
+    return { customerResult: null, caregiverResult: null };
+  }
+
+  const origin = String(clientOrigin || process.env.CLIENT_URL || 'http://localhost:5173')
+    .trim()
+    .replace(/\/$/, '');
+
+  const bookingId = String(booking._id || booking.id || '');
+  const bookingRef = bookingId ? `BK-${bookingId.slice(-6).toUpperCase()}` : 'BK-CONFIRMED';
+  const serviceName = booking.serviceName || booking.service?.name || 'Home Care Service';
+  const careSetting = booking.location?.careSetting || 'Home Care';
+  const scheduleLabel = formatBookingSchedule(booking);
+  const hoursCount = Number(booking.totalHours || 0);
+  const durationLabel = hoursCount > 0 ? `${hoursCount} hr${hoursCount === 1 ? '' : 's'}` : '';
+  const hourlyRate = Number(booking.hourlyRate || booking.caregiver?.hourlyRate || 0);
+  const totalAmount = Number(booking.totalAmount || 0);
+  const pricingLabel =
+    hourlyRate > 0 && totalAmount > 0
+      ? `₹${hourlyRate}/hr · Total ₹${totalAmount}`
+      : totalAmount > 0
+        ? `₹${totalAmount}`
+        : '';
+
+  const customerObj = typeof booking.customer === 'object' && booking.customer ? booking.customer : {};
+  const caregiverProfile = typeof booking.caregiver === 'object' && booking.caregiver ? booking.caregiver : {};
+  const caregiverUserObj =
+    (typeof caregiverProfile.user === 'object' && caregiverProfile.user) ||
+    (typeof booking.caregiverUser === 'object' && booking.caregiverUser) ||
+    {};
+
+  const customerName = customerObj.fullName || customerObj.name || 'Valued Customer';
+  const customerEmail = String(customerObj.email || '').trim();
+  const customerPhone = customerObj.phone || 'Available in portal';
+
+  const caregiverName = caregiverUserObj.fullName || caregiverProfile.name || 'Assigned Caretaker';
+  const caregiverEmail = String(caregiverUserObj.email || '').trim();
+  const caregiverPhone = caregiverUserObj.phone || 'Available in portal';
+  const caregiverQualification = caregiverProfile.qualification || 'Verified Caretaker';
+  const caregiverExp = caregiverProfile.experienceYears
+    ? `${caregiverProfile.experienceYears} yrs experience`
+    : '';
+  const caregiverRating = caregiverProfile.rating ? `★ ${Number(caregiverProfile.rating).toFixed(1)}` : '';
+  const caregiverCreds = [caregiverQualification, caregiverExp, caregiverRating].filter(Boolean).join(' · ');
+
+  const patientName = booking.patientDetails?.name || 'Patient';
+  const patientAge = booking.patientDetails?.age != null ? `${booking.patientDetails.age} yrs` : '';
+  const patientLabel = [patientName, patientAge].filter(Boolean).join(', ');
+  const specialInstructions = String(booking.patientDetails?.specialInstructions || '').trim();
+
+  const tasks = [];
+
+  if (customerEmail) {
+    const customerRows = [
+      { label: 'Booking ID', value: bookingRef, accent: true },
+      { label: 'Assigned Caretaker', value: caregiverName, accent: true },
+      { label: 'Credentials', value: caregiverCreds },
+      { label: 'Caretaker Phone', value: caregiverPhone },
+      { label: 'Service', value: `${serviceName} (${careSetting})` },
+      { label: 'Date & Time', value: scheduleLabel },
+      { label: 'Duration', value: durationLabel },
+      { label: 'Patient', value: patientLabel },
+      { label: 'Location', value: formatBookingAddress(booking.location) },
+      { label: 'Rate & Total', value: pricingLabel },
+    ];
+
+    const customerUrl = `${origin}/customer/bookings/${bookingId}`;
+    const customerBodyHtml = `
+      <h2 style="margin: 0 0 10px 0; font-size: 19px; font-weight: 700; color: #172b3a;">Caretaker Assigned & Booking Confirmed</h2>
+      <p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.6; color: #475569;">
+        Hi ${escapeHtml(customerName)}, great news! <strong>${escapeHtml(caregiverName)}</strong> has been linked to your care request (<strong style="color: #0f766e;">${escapeHtml(bookingRef)}</strong>) and your booking is now confirmed.
+      </p>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse: collapse; margin-bottom: 22px; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;">
+        ${renderDetailRows(customerRows)}
+      </table>
+      <div style="background-color: #f0fdfa; border: 1px solid #99f6e4; border-radius: 10px; padding: 14px 16px; margin-bottom: 24px;">
+        <p style="margin: 0 0 6px 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: #0f766e;">Next Steps</p>
+        <p style="margin: 0; font-size: 13px; line-height: 1.55; color: #134e4a;">
+          Share your <strong>6-digit Check-In OTP</strong> (from Your Visit Pass on Booking Details) with your caretaker when they arrive to begin the shift. Payment opens at the <strong>Payment settlement</strong> step once service starts.
+        </p>
+      </div>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+        <tr>
+          <td align="center">
+            <a href="${escapeHtml(customerUrl)}" style="display: inline-block; background-color: #0f766e; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 600; padding: 12px 26px; border-radius: 10px;">
+              View Booking Details
+            </a>
+          </td>
+        </tr>
+      </table>
+    `;
+
+    tasks.push({
+      key: 'customer',
+      promise: dispatchResendEmail({
+        to: customerEmail,
+        subject: `Caretaker Assigned — Booking ${bookingRef} Confirmed`,
+        bodyHtml: customerBodyHtml,
+        sandboxLabel: 'customer booking-linked email',
+      }),
+    });
+  }
+
+  if (caregiverEmail) {
+    const caregiverRows = [
+      { label: 'Booking ID', value: bookingRef, accent: true },
+      { label: 'Customer', value: customerName, accent: true },
+      { label: 'Customer Phone', value: customerPhone },
+      { label: 'Patient', value: patientLabel },
+      { label: 'Service', value: `${serviceName} (${careSetting})` },
+      { label: 'Date & Time', value: scheduleLabel },
+      { label: 'Duration', value: durationLabel },
+      { label: 'Service Address', value: formatBookingAddress(booking.location, { full: true }) },
+      { label: 'Shift Rate & Value', value: pricingLabel },
+      { label: 'Care Instructions', value: specialInstructions },
+    ];
+
+    const caregiverUrl = `${origin}/caregiver/bookings`;
+    const caregiverBodyHtml = `
+      <h2 style="margin: 0 0 10px 0; font-size: 19px; font-weight: 700; color: #172b3a;">Shift Confirmed & Assigned to You</h2>
+      <p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.6; color: #475569;">
+        Hi ${escapeHtml(caregiverName)}, you are confirmed for care booking <strong style="color: #0f766e;">${escapeHtml(bookingRef)}</strong> with <strong>${escapeHtml(customerName)}</strong>. Full contact and visit details are unlocked below.
+      </p>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse: collapse; margin-bottom: 22px; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;">
+        ${renderDetailRows(caregiverRows)}
+      </table>
+      <div style="background-color: #f0fdfa; border: 1px solid #99f6e4; border-radius: 10px; padding: 14px 16px; margin-bottom: 24px;">
+        <p style="margin: 0 0 6px 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: #0f766e;">Shift Check-In & Check-Out</p>
+        <p style="margin: 0; font-size: 13px; line-height: 1.55; color: #134e4a;">
+          Arrive on schedule and enter the customer&apos;s <strong>6-digit Check-In OTP</strong> to start the shift. Complete the <strong>Check-Out OTP</strong> at the end of the shift after customer payment settlement.
+        </p>
+      </div>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+        <tr>
+          <td align="center">
+            <a href="${escapeHtml(caregiverUrl)}" style="display: inline-block; background-color: #0f766e; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 600; padding: 12px 26px; border-radius: 10px;">
+              View My Bookings
+            </a>
+          </td>
+        </tr>
+      </table>
+    `;
+
+    tasks.push({
+      key: 'caregiver',
+      promise: dispatchResendEmail({
+        to: caregiverEmail,
+        subject: `Shift Confirmed — Booking ${bookingRef} Assigned to You`,
+        bodyHtml: caregiverBodyHtml,
+        sandboxLabel: 'caretaker booking-linked email',
+      }),
+    });
+  }
+
+  const settled = await Promise.allSettled(tasks.map((t) => t.promise));
+  const results = { customerResult: null, caregiverResult: null };
+  tasks.forEach((t, idx) => {
+    const outcome = settled[idx];
+    const value = outcome.status === 'fulfilled'
+      ? outcome.value
+      : { success: false, error: outcome.reason?.message || 'Dispatch failed' };
+    if (t.key === 'customer') results.customerResult = value;
+    if (t.key === 'caregiver') results.caregiverResult = value;
+  });
+
+  return results;
+};

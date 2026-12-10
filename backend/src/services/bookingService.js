@@ -6,6 +6,7 @@ import {
   calculateTotalHours,
 } from '../utils/bookingDateUtils.js';
 import { safeDispatchNotification } from './notificationService.js';
+import { sendBookingLinkedEmails } from './emailService.js';
 import { recordBookingTransaction } from './adminFinanceService.js';
 import { getIO } from '../socket.js';
 import {
@@ -14,6 +15,14 @@ import {
   resolveCoordinates,
   calculateDistanceKm,
 } from '../utils/geoUtils.js';
+
+const dispatchBookingConfirmedEmailsAsync = (booking) => {
+  Promise.resolve()
+    .then(() => sendBookingLinkedEmails({ booking }))
+    .catch((err) => {
+      console.error('[Email Service] Booking confirmation email dispatch failed:', err?.message || err);
+    });
+};
 
 const CONFIRMED_CAREGIVER_STATUSES = new Set(['confirmed', 'in_progress', 'completed']);
 
@@ -929,7 +938,7 @@ export const acceptBooking = async (user, bookingId) => {
     throw err;
   }
 
-  return executeWithTransactionRetry(async (session) => {
+  const result = await executeWithTransactionRetry(async (session) => {
     // 1. Re-read the booking inside transaction to guarantee fresh state
     const booking = await Booking.findById(bookingId).session(session);
     if (!booking) {
@@ -1187,6 +1196,11 @@ export const acceptBooking = async (user, bookingId) => {
     ]);
     return redactBookingForUnconfirmedCaregiver(populatedBroadcast);
   });
+
+  if (result?.status === 'confirmed') {
+    dispatchBookingConfirmedEmailsAsync(result);
+  }
+  return result;
 };
 
 /**
@@ -1201,7 +1215,7 @@ export const selectCaregiver = async (user, bookingId, caregiverId) => {
     throw err;
   }
 
-  return executeWithTransactionRetry(async (session) => {
+  const result = await executeWithTransactionRetry(async (session) => {
     const booking = await Booking.findById(bookingId).session(session);
     if (!booking) {
       const err = new Error('Booking not found');
@@ -1350,6 +1364,11 @@ export const selectCaregiver = async (user, bookingId, caregiverId) => {
       { path: 'applicants.caregiverUser', select: 'fullName email phone avatar' },
     ]);
   });
+
+  if (result?.status === 'confirmed') {
+    dispatchBookingConfirmedEmailsAsync(result);
+  }
+  return result;
 };
 
 /**

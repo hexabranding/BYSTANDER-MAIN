@@ -12,7 +12,6 @@ import {
 } from '@/services'
 import { playBroadcastSound, isUrgentBookingPayload } from '@/utils/sound'
 import { useLocalStorage } from '@/hooks/useLocalStorage'
-import { formatShortId } from '@/utils/format'
 import { SosButton } from '@/components/common/SosButton'
 import { ErrorBoundary } from '@/components/common/ErrorBoundary'
 import { PageLoader } from '@/components/common/States'
@@ -152,20 +151,19 @@ function formatTopbarTitle(pathname) {
   const prevSegment = segments[segments.length - 2] || ''
 
   if (BOOKING_CODE_REGEX.test(lastSegment)) {
-    const code = lastSegment.toUpperCase()
-    if (prevSegment === 'jobs') return `Job ${code}`
-    return `Booking ${code}`
+    if (prevSegment === 'jobs') return 'Job Details'
+    return 'Booking Details'
   }
 
   if (COMPLAINT_CODE_REGEX.test(lastSegment)) {
-    return `Complaint ${lastSegment.toUpperCase()}`
+    return 'Complaint Details'
   }
 
   if (OBJECT_ID_REGEX.test(lastSegment)) {
-    if (prevSegment === 'bookings') return `Booking ${formatShortId(lastSegment)}`
-    if (prevSegment === 'jobs') return `Job ${formatShortId(lastSegment)}`
-    if (prevSegment === 'complaints') return `Complaint ${formatShortId(lastSegment, { prefix: 'CM' })}`
-    return `Record ${formatShortId(lastSegment, { prefix: 'ID' })}`
+    if (prevSegment === 'bookings') return 'Booking Details'
+    if (prevSegment === 'jobs') return 'Job Details'
+    if (prevSegment === 'complaints') return 'Complaint Details'
+    return 'Record Details'
   }
 
   return lastSegment

@@ -787,7 +787,7 @@ export function BookingDetailsPage() {
 
       <PageHeader
         title={`Booking ${shortBookingId}`}
-        subtitle={`${booking.service} · Ref ${booking.ref}`}
+        subtitle={`${booking.service}${booking.careType ? ` · ${booking.careType}` : ''}`}
         meta={
           <>
             <StatusBadge status={booking.status} />

@@ -12,6 +12,7 @@ import {
 } from '@/services'
 import { playBroadcastSound, isUrgentBookingPayload } from '@/utils/sound'
 import { useLocalStorage } from '@/hooks/useLocalStorage'
+import { formatShortId } from '@/utils/format'
 import { SosButton } from '@/components/common/SosButton'
 import { ErrorBoundary } from '@/components/common/ErrorBoundary'
 import { PageLoader } from '@/components/common/States'
@@ -140,6 +141,25 @@ function useBadgeValues() {
   )
 }
 
+const OBJECT_ID_REGEX = /^[0-9a-fA-F]{24}$/
+
+function formatTopbarTitle(pathname) {
+  const segments = pathname.split('/').filter(Boolean)
+  const lastSegment = segments[segments.length - 1] || 'dashboard'
+  const prevSegment = segments[segments.length - 2] || ''
+
+  if (OBJECT_ID_REGEX.test(lastSegment)) {
+    if (prevSegment === 'bookings') return `Booking ${formatShortId(lastSegment)}`
+    if (prevSegment === 'jobs') return `Job ${formatShortId(lastSegment)}`
+    if (prevSegment === 'complaints') return `Complaint ${formatShortId(lastSegment, { prefix: 'CM' })}`
+    return `Record ${formatShortId(lastSegment, { prefix: 'ID' })}`
+  }
+
+  return lastSegment
+    .replace(/-/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
 export function DashboardLayout({ nav, variant = 'customer', sidebarFooter, topbarSearch, topbarActions }) {
   const [collapsed, setCollapsed] = useLocalStorage(`bystander.sidebar.${variant}`, false)
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -147,8 +167,7 @@ export function DashboardLayout({ nav, variant = 'customer', sidebarFooter, topb
   const { pathname } = useLocation()
   const logoSize = variant === 'admin' ? 'lg' : 'md'
 
-  const lastSegment = pathname.split('/').filter(Boolean).pop() || 'dashboard'
-  const title = lastSegment.replace(/-/g, ' ')
+  const topbarTitle = formatTopbarTitle(pathname)
 
   return (
     <div className="flex min-h-screen bg-canvas">
@@ -174,7 +193,7 @@ export function DashboardLayout({ nav, variant = 'customer', sidebarFooter, topb
           onMenuClick={() => setMobileOpen(true)}
           search={topbarSearch}
           actions={topbarActions}
-          title={title.replace(/\b\w/g, (c) => c.toUpperCase())}
+          title={topbarTitle}
         />
         <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
           <ErrorBoundary>

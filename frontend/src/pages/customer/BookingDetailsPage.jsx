@@ -456,7 +456,8 @@ export function BookingDetailsPage() {
           city: booking.city || '',
         })
 
-  const canCancel = booking.status === 'Pending' || booking.status === 'Confirmed'
+  const isDirectRequest = Boolean(booking.caregiverId || booking.caregiver)
+  const canCancel = booking.status === 'Pending' && !booking.isUrgent && !isDirectRequest
   const canPay =
     ['In Progress', 'Completed'].includes(booking.status) &&
     !isPaid &&

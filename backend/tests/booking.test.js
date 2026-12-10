@@ -1158,6 +1158,103 @@ test('Step 7 - 14: cancelBooking enforces participant rules, records audit times
   }
 });
 
+test('Step 7 - 14B: cancelBooking enforces urgent, direct, and post-assignment cancellation rules', async () => {
+  const customerId = new mongoose.Types.ObjectId().toString();
+  const caregiverId = new mongoose.Types.ObjectId().toString();
+  const adminId = new mongoose.Types.ObjectId().toString();
+  const bookingId = new mongoose.Types.ObjectId().toString();
+
+  const originalFindById = Booking.findById;
+  const originalFindOneAndUpdate = Booking.findOneAndUpdate;
+
+  try {
+    // 1. Customer cannot cancel an urgent booking (even while pending)
+    Booking.findById = async () => ({
+      _id: bookingId,
+      customer: customerId,
+      status: 'pending',
+      isUrgent: true,
+      caregiver: null,
+      startDateTime: new Date(Date.now() + 86400000),
+    });
+    await assert.rejects(
+      () => bookingService.cancelBooking({ _id: customerId, role: 'customer' }, bookingId, 'Changed mind'),
+      (err) => err.statusCode === 400 && /Urgent bookings cannot be cancelled/i.test(err.message),
+    );
+
+    // 2. Customer cannot cancel a direct booking (pre-assigned caregiver while pending)
+    Booking.findById = async () => ({
+      _id: bookingId,
+      customer: customerId,
+      status: 'pending',
+      isUrgent: false,
+      caregiver: caregiverId,
+      startDateTime: new Date(Date.now() + 86400000),
+    });
+    await assert.rejects(
+      () => bookingService.cancelBooking({ _id: customerId, role: 'customer' }, bookingId, 'Changed mind'),
+      (err) => err.statusCode === 400 && /Direct bookings cannot be cancelled/i.test(err.message),
+    );
+
+    // 3. Customer cannot cancel a normal booking once Caretaker assigned (confirmed)
+    Booking.findById = async () => ({
+      _id: bookingId,
+      customer: customerId,
+      status: 'confirmed',
+      isUrgent: false,
+      caregiver: caregiverId,
+      startDateTime: new Date(Date.now() + 86400000),
+    });
+    await assert.rejects(
+      () => bookingService.cancelBooking({ _id: customerId, role: 'customer' }, bookingId, 'Changed mind'),
+      (err) => err.statusCode === 400 && /once a caretaker has been assigned/i.test(err.message),
+    );
+
+    // 4. Normal pending booking (non-urgent, no caregiver) succeeds for customer, and Admin retains override
+    Booking.findOneAndUpdate = async (filter, update) => ({
+      _id: bookingId,
+      customer: customerId,
+      status: 'cancelled',
+      cancellationReason: update.$set.cancellationReason,
+      populate: async function () {
+        return this;
+      },
+    });
+    Booking.findById = async () => ({
+      _id: bookingId,
+      customer: customerId,
+      status: 'pending',
+      isUrgent: false,
+      caregiver: null,
+      startDateTime: new Date(Date.now() + 86400000),
+    });
+    const normalCancelled = await bookingService.cancelBooking(
+      { _id: customerId, role: 'customer' },
+      bookingId,
+      'Plans changed',
+    );
+    assert.equal(normalCancelled.status, 'cancelled');
+
+    Booking.findById = async () => ({
+      _id: bookingId,
+      customer: customerId,
+      status: 'confirmed',
+      isUrgent: true,
+      caregiver: caregiverId,
+      startDateTime: new Date(Date.now() - 3600000),
+    });
+    const adminCancelled = await bookingService.cancelBooking(
+      { _id: adminId, role: 'admin' },
+      bookingId,
+      'Support override',
+    );
+    assert.equal(adminCancelled.status, 'cancelled');
+  } finally {
+    Booking.findById = originalFindById;
+    Booking.findOneAndUpdate = originalFindOneAndUpdate;
+  }
+});
+
 // -----------------------------------------------------------------------------
 // Test 15: HTTP Network Route Enforcement on Ephemeral Server
 // -----------------------------------------------------------------------------
@@ -1341,14 +1438,27 @@ test('Step 7 - 16: Real database concurrency integration tests on ephemeral Mong
       patientDetails: { name: 'Asha Sharma', age: 70 },
     });
 
-    // Launch racing accept and cancel calls simultaneously
+    const adminOverrideId = new mongoose.Types.ObjectId();
+
+    // Customer cannot self-cancel a direct booking; admin override races cleanly with acceptBooking
+    await assert.rejects(
+      () =>
+        bookingService.cancelBooking(
+          { _id: customerUser._id, role: 'customer' },
+          racingBooking._id.toString(),
+          'Direct customer cancel should fail',
+        ),
+      (err) => err.statusCode === 400 && /Direct bookings cannot be cancelled/i.test(err.message),
+    );
+
+    // Launch racing accept and admin override cancel calls simultaneously
     const [racingAcceptResult, racingCancelResult] = await Promise.allSettled([
       bookingService.acceptBooking(
         { _id: caregiverUser._id, role: 'caregiver' },
         racingBooking._id.toString(),
       ),
       bookingService.cancelBooking(
-        { _id: customerUser._id, role: 'customer' },
+        { _id: adminOverrideId, role: 'admin' },
         racingBooking._id.toString(),
         'Racing cancellation test',
       ),
@@ -1367,10 +1477,9 @@ test('Step 7 - 16: Real database concurrency integration tests on ephemeral Mong
       assert.equal(racingAcceptResult.status, 'rejected');
     }
 
-    // Subtest E: Cancelled booking unblocks the time slot
-    // Cancel the winning booking
+    // Subtest E: Cancelled booking (via support/admin override after confirmation) unblocks the time slot
     await bookingService.cancelBooking(
-      { _id: customerUser._id, role: 'customer' },
+      { _id: adminOverrideId, role: 'admin' },
       winningBookingId.toString(),
       'Cancelled for freeing slot test',
     );

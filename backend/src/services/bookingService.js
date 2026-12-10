@@ -1590,10 +1590,33 @@ export const cancelBooking = async (user, bookingId, cancellationReason) => {
     throw err;
   }
 
-  // Start time boundary: once a confirmed shift has started, non-admins cannot cancel via self-service API
-  if (!isAdmin && booking.status === 'confirmed' && booking.startDateTime.getTime() <= Date.now()) {
+  const isUrgentBooking = Boolean(
+    booking.isUrgent ||
+    String(booking.patientDetails?.specialInstructions || '').toUpperCase().includes('URGENT'),
+  );
+  const isDirectBooking = Boolean(booking.caregiver);
+
+  if (!isAdmin && isUrgentBooking) {
     const err = new Error(
-      'Cannot cancel a booking engagement that has already commenced. Please contact support.',
+      'Urgent bookings cannot be cancelled once dispatched. Please contact support for assistance.',
+    );
+    err.statusCode = 400;
+    err.name = 'ValidationError';
+    throw err;
+  }
+
+  if (!isAdmin && booking.status === 'confirmed') {
+    const err = new Error(
+      'Booking cannot be cancelled once a caretaker has been assigned. Please contact support for assistance.',
+    );
+    err.statusCode = 400;
+    err.name = 'ValidationError';
+    throw err;
+  }
+
+  if (!isAdmin && isDirectBooking) {
+    const err = new Error(
+      'Direct bookings cannot be cancelled. Please contact support for assistance.',
     );
     err.statusCode = 400;
     err.name = 'ValidationError';
@@ -1608,8 +1631,9 @@ export const cancelBooking = async (user, bookingId, cancellationReason) => {
     status: booking.status,
   };
 
-  if (!isAdmin && booking.status === 'confirmed') {
-    queryFilter.startDateTime = { $gt: now };
+  if (!isAdmin) {
+    queryFilter.status = 'pending';
+    queryFilter.caregiver = null;
   }
 
   const updatedBooking = await Booking.findOneAndUpdate(
@@ -1645,16 +1669,8 @@ export const cancelBooking = async (user, bookingId, cancellationReason) => {
     }
 
     if (booking.status === 'pending' && recheck.status === 'confirmed') {
-      if (!isAdmin && recheck.startDateTime.getTime() <= Date.now()) {
-        const err = new Error(
-          'Cannot cancel a booking engagement that has already commenced. Please contact support.',
-        );
-        err.statusCode = 400;
-        err.name = 'ValidationError';
-        throw err;
-      }
       const err = new Error(
-        'Booking was confirmed by the caregiver while cancellation was being processed. Please refresh and retry cancellation if still desired.',
+        'Booking was confirmed by the caregiver while cancellation was being processed. Once a caretaker is assigned, cancellation is no longer available.',
       );
       err.statusCode = 409;
       err.name = 'ConflictError';

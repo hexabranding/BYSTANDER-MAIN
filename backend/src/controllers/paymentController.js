@@ -59,6 +59,14 @@ export const createOrder = async (req, res, next) => {
       throw makeError(`Cannot initiate payment for a ${booking.status} booking`, 400, 'ValidationError');
     }
 
+    if (!['in_progress', 'completed'].includes(booking.status)) {
+      throw makeError(
+        'Payment is only available at the Payment settlement step after the service has started',
+        400,
+        'ValidationError'
+      );
+    }
+
     if (['escrow_held', 'released', 'settled'].includes(booking.paymentStatus)) {
       return res.status(200).json({
         success: true,

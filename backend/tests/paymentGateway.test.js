@@ -9,7 +9,7 @@ import {
   getPublicRazorpayKey,
   getRazorpayClient,
 } from '../src/utils/paymentGateway.js';
-import { verifyPayment, releaseEscrow } from '../src/controllers/paymentController.js';
+import { createOrder, verifyPayment, releaseEscrow } from '../src/controllers/paymentController.js';
 import { Booking } from '../src/models/index.js';
 
 describe('Step 15 — Razorpay Test Payment Gateway Integration', () => {
@@ -271,6 +271,35 @@ describe('Payment & Escrow Controller Hardening (B-01 & B-02)', () => {
       assert.equal(r3.err, null);
       assert.equal(r3.statusCode, 200);
       assert.equal(r3.payload?.booking?.paymentStatus, 'released');
+    } finally {
+      Booking.findById = origFindById;
+    }
+  });
+
+  it('createOrder blocks payment before service starts (pending/confirmed)', async () => {
+    const origFindById = Booking.findById;
+    const ownerId = new mongoose.Types.ObjectId();
+    const bookingId = new mongoose.Types.ObjectId();
+
+    try {
+      for (const blockedStatus of ['pending', 'confirmed']) {
+        Booking.findById = () => ({
+          populate: async () => ({
+            _id: bookingId,
+            customer: ownerId,
+            status: blockedStatus,
+            paymentStatus: 'unpaid',
+            totalAmount: 400,
+          }),
+        });
+
+        const res = await runController(createOrder, {
+          user: { _id: ownerId, role: 'customer', email: 'c@example.com' },
+          body: { bookingId: bookingId.toString() },
+        });
+        assert.equal(res.err?.statusCode, 400);
+        assert.match(res.err?.message || '', /after the service has started/i);
+      }
     } finally {
       Booking.findById = origFindById;
     }

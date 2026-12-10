@@ -98,7 +98,7 @@ export function BookingsPage() {
   }, [myBookings])
 
   const canPay = (b) =>
-    !['Cancelled', 'Expired', 'Rejected'].includes(b.status) &&
+    ['In Progress', 'Completed'].includes(b.status) &&
     !['Paid', 'Settled', 'Released', 'Escrow Held', 'Refunded', 'Cancelled'].includes(b.paymentStatus)
   const canRate = (b) =>
     b.status === 'Completed' &&

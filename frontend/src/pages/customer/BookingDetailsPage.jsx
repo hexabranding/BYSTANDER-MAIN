@@ -458,7 +458,7 @@ export function BookingDetailsPage() {
 
   const canCancel = booking.status === 'Pending' || booking.status === 'Confirmed'
   const canPay =
-    !['Cancelled', 'Expired', 'Rejected'].includes(booking.status) &&
+    ['In Progress', 'Completed'].includes(booking.status) &&
     !isPaid &&
     !['Paid', 'Settled', 'Released', 'Escrow Held', 'Refunded', 'Cancelled'].includes(booking.paymentStatus)
   const canSettle = booking.status === 'Completed' && booking.paymentStatus === 'Escrow Held'
@@ -837,16 +837,12 @@ export function BookingDetailsPage() {
                 <p className="text-sm font-bold text-amber-950">
                   {booking.status === 'Completed'
                     ? 'Service Completed — Payment Due'
-                    : booking.status === 'In Progress'
-                      ? 'Service Started — Payment Settlement Required'
-                      : `Payment Pending (${booking.status})`}
+                    : 'Payment Settlement — Service Started'}
                 </p>
                 <p className="mt-0.5 text-xs text-amber-800">
                   {booking.status === 'Completed'
                     ? `Your caretaker has finished the shift. Please pay ${formatCurrency(booking.total)} via UPI, Card, or Net Banking to settle the shift.`
-                    : booking.status === 'In Progress'
-                      ? `Your caretaker has checked in. Please complete ${formatCurrency(booking.total)} via UPI, Card, or Net Banking before shift completion (check-out OTP).`
-                      : `Payment is currently pending for this service. Choose UPI, Card, or Net Banking to pay ${formatCurrency(booking.total)} into protected escrow.`}
+                    : `Your caretaker has started the shift. Please complete ${formatCurrency(booking.total)} via UPI, Card, or Net Banking to settle payment before shift completion (check-out OTP).`}
                 </p>
               </div>
             </div>
@@ -1573,9 +1569,13 @@ export function BookingDetailsPage() {
                     ? 'A refund was processed for this booking to your original payment method.'
                     : booking.paymentStatus === 'Escrow Held'
                       ? 'Funds are securely held in escrow and will be released after shift completion.'
-                      : booking.status === 'Completed'
-                        ? 'Service is completed. Please settle payment via UPI, Card, or Net Banking to finalize the shift.'
-                        : 'Payment is pending. You can pay now via UPI, Card, or Net Banking into secure escrow, or settle after shift completion.'}
+                      : ['Cancelled', 'Expired', 'Rejected'].includes(booking.status)
+                        ? `This booking is ${booking.status.toLowerCase()}. No payment is due.`
+                        : booking.status === 'Completed'
+                          ? 'Service is completed. Please settle payment via UPI, Card, or Net Banking to finalize the shift.'
+                          : booking.status === 'In Progress'
+                            ? 'Service has started. Please complete payment via UPI, Card, or Net Banking before shift completion.'
+                            : 'Payment opens at the Payment settlement step after your caretaker starts the service.'}
               </p>
               {canPay ? (
                 <Button className="w-full" icon={ShieldCheck} onClick={() => setPayOpen(true)}>

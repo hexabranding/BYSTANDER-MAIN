@@ -33,6 +33,7 @@ export function CaregiverProfileModal({
   onClose,
   offer,
   onChoose,
+  onBook,
   isShortlisted = false,
   onToggleShortlist,
 }) {
@@ -138,7 +139,7 @@ export function CaregiverProfileModal({
     ? detailedProfile.careSettings
     : ['Home Care', 'Hospital Bystander']
 
-  const displayRef = booking?.ref || (booking?.id ? `CM-${booking.id.slice(-6).toUpperCase()}` : null)
+  const displayRef = booking?.bookingCode || booking?.shortId || booking?.ref || (booking?.id ? `BK-${booking.id.slice(-6).toUpperCase()}` : null)
   const patientName = booking?.patient?.name || booking?.patientDetails?.name || 'Patient'
 
   return (
@@ -151,15 +152,29 @@ export function CaregiverProfileModal({
       footer={
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between w-full">
           <div>
-            <p className="text-xs uppercase tracking-wide text-faint">Accepted Shift Rate</p>
-            <div className="flex items-baseline gap-2">
-              <span className="font-display text-xl font-black text-primary-700">
-                {formatCurrency(shiftTotal || hourlyRate * hours)}
-              </span>
-              <span className="text-xs text-muted">
-                ({formatCurrency(hourlyRate)}/hr × {hours} hrs)
-              </span>
-            </div>
+            {booking || shiftTotal ? (
+              <>
+                <p className="text-xs uppercase tracking-wide text-faint">Accepted Shift Rate</p>
+                <div className="flex items-baseline gap-2">
+                  <span className="font-display text-xl font-black text-primary-700">
+                    {formatCurrency(shiftTotal || hourlyRate * hours)}
+                  </span>
+                  <span className="text-xs text-muted">
+                    ({formatCurrency(hourlyRate)}/hr × {hours} hrs)
+                  </span>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-xs uppercase tracking-wide text-faint">Hourly Rate</p>
+                <div className="flex items-baseline gap-2">
+                  <span className="font-display text-xl font-black text-primary-700">
+                    {formatCurrency(hourlyRate)}
+                  </span>
+                  <span className="text-xs text-muted">per hour</span>
+                </div>
+              </>
+            )}
           </div>
           <div className="flex items-center gap-2.5">
             <Button variant="outline" size="sm" onClick={onClose}>
@@ -176,6 +191,17 @@ export function CaregiverProfileModal({
                 }}
               >
                 Choose This Caretaker
+              </Button>
+            ) : onBook ? (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  onClose()
+                  onBook(applicant)
+                }}
+              >
+                Book Caretaker
               </Button>
             ) : null}
           </div>

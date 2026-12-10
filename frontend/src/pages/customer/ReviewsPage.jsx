@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Award, MessageSquare, Star, ThumbsUp } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { useData } from '@/context/DataContext'
@@ -13,6 +14,8 @@ import { Avatar } from '@/components/common/Avatar'
 import { RatingStars } from '@/components/common/RatingStars'
 import { Tabs } from '@/components/common/Tabs'
 import { EmptyState, ErrorState, CardSkeleton } from '@/components/common/States'
+import { CaregiverProfileModal } from '@/components/caregiver/CaregiverProfileModal'
+import { getBookingSlug } from '@/services/adapters'
 import { reviewService } from '@/services/reviewService'
 
 const REVIEW_TABS = [
@@ -23,6 +26,7 @@ const REVIEW_TABS = [
 export function ReviewsPage() {
   useDocumentTitle('My reviews')
 
+  const navigate = useNavigate()
   const { user } = useAuth()
   const { caregivers, bookings } = useData()
   const [activeTab, setActiveTab] = useState('written')
@@ -31,6 +35,7 @@ export function ReviewsPage() {
   const [error, setError] = useState(null)
   const [query, setQuery] = useState('')
   const [ratingFilter, setRatingFilter] = useState('All')
+  const [profileTarget, setProfileTarget] = useState(null)
 
   const fetchReviews = useCallback(async () => {
     setLoading(true)
@@ -202,6 +207,15 @@ export function ReviewsPage() {
             const targetCaregiverId =
               review.caregiver?._id || review.caregiver?.id || review.caregiverId
 
+            const bookingSlug = targetBookingId
+              ? getBookingSlug(
+                  booking ||
+                    (typeof review.booking === 'object' && review.booking
+                      ? review.booking
+                      : { id: targetBookingId }),
+                )
+              : ''
+
             return (
               <Card key={review._id || review.id}>
                 <CardBody className="space-y-4">
@@ -246,17 +260,34 @@ export function ReviewsPage() {
                   ) : null}
 
                   <div className="flex flex-wrap gap-2 border-t border-line pt-3">
-                    {targetBookingId ? (
+                    {bookingSlug ? (
                       <Button
                         variant="outline"
                         size="sm"
-                        to={`/customer/bookings/${targetBookingId}`}
+                        to={`/customer/bookings/${bookingSlug}`}
                       >
                         View booking
                       </Button>
                     ) : null}
                     {targetCaregiverId ? (
-                      <Button variant="ghost" size="sm" to={`/caregivers/${targetCaregiverId}`}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          setProfileTarget({
+                            applicant: {
+                              ...(caregiver || {}),
+                              id: targetCaregiverId,
+                              caregiverId: targetCaregiverId,
+                              name: caregiverName,
+                              photo: caregiverPhoto,
+                              qualification: review.caregiver?.qualification || caregiver?.qualification,
+                              hourlyRate: review.caregiver?.hourlyRate || caregiver?.hourlyRate,
+                            },
+                          })
+                        }
+                      >
                         View caretaker profile
                       </Button>
                     ) : null}
@@ -304,6 +335,12 @@ export function ReviewsPage() {
           />
         </Card>
       )}
+      <CaregiverProfileModal
+        open={Boolean(profileTarget)}
+        onClose={() => setProfileTarget(null)}
+        offer={profileTarget}
+        onBook={(cg) => navigate(`/customer/book-caregiver?caregiver=${cg?.caregiverId || cg?.id}`)}
+      />
     </div>
   )
 }

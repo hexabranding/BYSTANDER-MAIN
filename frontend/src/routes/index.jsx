@@ -68,7 +68,6 @@ const CustomerDashboard = lazyWithRetry(() => import('@/pages/customer/Dashboard
 const BookCaregiverPage = lazyWithRetry(() => import('@/pages/customer/BookCaregiverPage'))
 const CustomerBookings = lazyWithRetry(() => import('@/pages/customer/BookingsPage'))
 const CustomerBookingDetails = lazyWithRetry(() => import('@/pages/customer/BookingDetailsPage'))
-const CustomerCaregivers = lazyWithRetry(() => import('@/pages/customer/CaregiversPage'))
 const AcceptedCaregiversPage = lazyWithRetry(() => import('@/pages/customer/AcceptedCaregiversPage'))
 const CustomerProfile = lazyWithRetry(() => import('@/pages/customer/ProfilePage'))
 const CustomerAmbulancesPage = lazyWithRetry(() => import('@/pages/customer/AmbulancesPage'))

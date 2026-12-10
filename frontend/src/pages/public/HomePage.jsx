@@ -34,7 +34,6 @@ import { Section } from '@/components/common/Section'
 import { SectionHeading } from '@/components/common/SectionHeading'
 import { Avatar, ImageWithFallback } from '@/components/common/Avatar'
 import { RatingStars } from '@/components/common/RatingStars'
-import { CaregiverCard } from '@/components/caregiver/CaregiverCard'
 import { FormField, Input, Select } from '@/components/forms/FormField'
 
 const STATS = [
@@ -488,36 +487,6 @@ export function HomePage() {
         </div>
         </Container>
       </Section>
-
-      {/* ---------------- featured caregivers ---------------- */}
-      {/* <Section tone="canvas" divider="both">
-        <Container>
-          <motion.div {...reveal}>
-            <SectionHeading
-              eyebrow="Featured caretakers"
-              title="Verified professionals families book again"
-              description="Ranked by rating, response rate and repeat bookings — all identities and registrations confirmed by our operations team."
-              action={
-                <Button to="/book-caregiver" variant="outline" size="sm" iconRight={ArrowRight}>
-                  Book a caretaker
-                </Button>
-              }
-            />
-          </motion.div>
-
-          <div className="mt-9 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {featuredCaregivers.map((cg, i) => (
-              <motion.div
-                key={cg.id}
-                {...reveal}
-                transition={{ duration: 0.45, delay: (i % 3) * 0.07 }}
-              >
-                <CaregiverCard caregiver={cg} />
-              </motion.div>
-            ))}
-          </div>
-        </Container>
-      </Section> */}
 
       {/* ---------------- trust & safety ---------------- */}
       <Section

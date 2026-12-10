@@ -221,7 +221,7 @@ function ComplaintsList() {
           icon={Eye}
           onClick={(e) => {
             e.stopPropagation()
-            navigate(`/admin/complaints/${c.dbId || c.id}`)
+            navigate(`/admin/complaints/${c.complaintNumber || c.id}`)
           }}
         >
           Investigate
@@ -352,7 +352,7 @@ function ComplaintsList() {
             columns={columns}
             data={pageItems}
             keyExtractor={(row) => row.id}
-            onRowClick={(row) => navigate(`/admin/complaints/${row.dbId || row.id}`)}
+            onRowClick={(row) => navigate(`/admin/complaints/${row.complaintNumber || row.id}`)}
             initialSort={{ key: 'submittedOn', dir: 'desc' }}
             emptyTitle="No complaints found"
             emptyIcon={ShieldAlert}
@@ -366,6 +366,7 @@ function ComplaintsList() {
 
 function ComplaintDetail({ id }) {
   useDocumentTitle(`Complaint ${id}`)
+  const navigate = useNavigate()
   const [complaint, setComplaint] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -383,6 +384,9 @@ function ComplaintDetail({ id }) {
       const data = await adminService.getComplaintById(id)
       setComplaint(data)
       setResolution(data?.resolution || '')
+      if (/^[0-9a-fA-F]{24}$/.test(String(id || '')) && data?.complaintNumber) {
+        navigate(`/admin/complaints/${data.complaintNumber}`, { replace: true })
+      }
     } catch (err) {
       setError(err.message || 'Failed to load complaint dossier')
     } finally {

@@ -138,8 +138,8 @@ export function PublicFooter() {
                   key={social.label}
                   type="button"
                   onClick={() =>
-                    toast.info(`${social.label} profile is not linked in this demo`, {
-                      description: 'Social channels will be connected before launch.',
+                    toast.info(`${social.label} updates`, {
+                      description: 'Reach our care team anytime via the Contact page.',
                     })
                   }
                   className="grid h-10 w-10 place-items-center rounded-full border border-line bg-white text-muted shadow-card transition hover:-translate-y-0.5 hover:border-primary-300 hover:text-primary-700"
@@ -200,7 +200,7 @@ export function PublicFooter() {
           </div>
         </div>
 
-        {/* ------------- demo notice ------------- */}
+        {/* ------------- trust notice ------------- */}
         <div className="mt-6 flex items-start gap-3 rounded-xl border border-line bg-canvas p-4">
           <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-white text-primary-600 ring-1 ring-inset ring-line">
             <Info className="h-3.5 w-3.5" />

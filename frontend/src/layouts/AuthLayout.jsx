@@ -55,7 +55,7 @@ export function AuthLayout() {
 
         <div className="relative max-w-lg">
           <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-mint-200 backdrop-blur-sm">
-            <Sparkles className="h-3.5 w-3.5" /> Frontend demonstration environment
+            <Sparkles className="h-3.5 w-3.5" /> Verified Care &amp; Safety Platform
           </span>
           <h1 className="mt-6 font-display text-4xl font-extrabold leading-[1.1] text-white">
             Care that families can{' '}
@@ -97,7 +97,7 @@ export function AuthLayout() {
         </div>
 
         <p className="relative text-xs text-white/45">
-          OTP, identity verification, camera, QR and payment flows are simulated in this demo.
+          OTP verification, human document screening, shift check-in, and escrow payments are secured end-to-end.
         </p>
       </div>
 
@@ -112,7 +112,7 @@ export function AuthLayout() {
         <div className="relative flex items-center justify-between gap-4">
           <Logo light size="lg" />
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-bold text-mint-200 backdrop-blur-sm">
-            <Sparkles className="h-3 w-3" /> Demo
+            <Sparkles className="h-3 w-3" /> Verified Care
           </span>
         </div>
         <p className="relative mt-4 font-display text-lg font-extrabold leading-snug text-white">

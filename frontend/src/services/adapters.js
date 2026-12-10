@@ -476,7 +476,7 @@ export const adaptBooking = (raw) => {
     raw.bookingReference ||
     raw.ref ||
     storedBookingCode ||
-    (isMongoObjectId(id) ? `CM-${id.slice(-6).toUpperCase()}` : id)
+    (isMongoObjectId(id) ? `BK-${id.slice(-6).toUpperCase()}` : id)
 
   const normalizedStatus = normalizeBookingStatus(raw.status)
 

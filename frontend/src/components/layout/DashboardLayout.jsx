@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, Suspense } from 'react'
-import { Outlet, useLocation } from 'react-router-dom'
+import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { useData } from '@/context/DataContext'
 import { useAuth } from '@/context/AuthContext'
@@ -23,6 +23,7 @@ function useBadgeValues() {
   const { conversations, jobs, verifications, sos, caregivers } = useData()
   const { user } = useAuth()
   const location = useLocation()
+  const navigate = useNavigate()
   const [apiUnreadCaregiver, setApiUnreadCaregiver] = useState(0)
   const [apiUnreadCustomer, setApiUnreadCustomer] = useState(0)
   const [apiOpenJobs, setApiOpenJobs] = useState(0)
@@ -97,7 +98,7 @@ function useBadgeValues() {
           action: {
             label: urgent ? 'Respond Now' : 'View Jobs',
             onClick: () => {
-              window.location.href = '/caregiver/jobs'
+              navigate('/caregiver/jobs')
             },
           },
         })
@@ -120,7 +121,7 @@ function useBadgeValues() {
       window.removeEventListener('storage', handleUpdate)
       clearInterval(interval)
     }
-  }, [user, fetchOpenJobs, location.pathname])
+  }, [user, fetchOpenJobs, location.pathname, navigate])
 
   return useMemo(
     () => ({
@@ -143,6 +144,7 @@ function useBadgeValues() {
 
 const OBJECT_ID_REGEX = /^[0-9a-fA-F]{24}$/
 const BOOKING_CODE_REGEX = /^BK-[A-Z0-9]{4,12}$/i
+const COMPLAINT_CODE_REGEX = /^CP-\d{8}-\d{5}$/i
 
 function formatTopbarTitle(pathname) {
   const segments = pathname.split('/').filter(Boolean)
@@ -153,6 +155,10 @@ function formatTopbarTitle(pathname) {
     const code = lastSegment.toUpperCase()
     if (prevSegment === 'jobs') return `Job ${code}`
     return `Booking ${code}`
+  }
+
+  if (COMPLAINT_CODE_REGEX.test(lastSegment)) {
+    return `Complaint ${lastSegment.toUpperCase()}`
   }
 
   if (OBJECT_ID_REGEX.test(lastSegment)) {

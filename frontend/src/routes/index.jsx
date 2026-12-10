@@ -48,6 +48,7 @@ const lazyWithRetry = (importer) =>
 const HomePage = lazyWithRetry(() => import('@/pages/public/HomePage'))
 const ServicesPage = lazyWithRetry(() => import('@/pages/public/ServicesPage'))
 const PublicBookCaregiverPage = lazyWithRetry(() => import('@/pages/public/BookCaregiverPage'))
+const CaregiverProfilePage = lazyWithRetry(() => import('@/pages/public/CaregiverProfilePage'))
 const AboutPage = lazyWithRetry(() => import('@/pages/public/AboutPage'))
 const ContactPage = lazyWithRetry(() => import('@/pages/public/ContactPage'))
 const LegalPage = lazyWithRetry(() => import('@/pages/public/LegalPage'))
@@ -118,7 +119,7 @@ export function AppRoutes() {
           <Route path="/services" element={<ServicesPage />} />
           <Route path="/book-caregiver" element={<PublicBookCaregiverPage />} />
           <Route path="/caregivers" element={<Navigate to="/book-caregiver" replace />} />
-          <Route path="/caregivers/:id" element={<Navigate to="/book-caregiver" replace />} />
+          <Route path="/caregivers/:id" element={<CaregiverProfilePage />} />
           <Route path="/about" element={<AboutPage />} />
           <Route path="/contact" element={<ContactPage />} />
           <Route path="/legal/:doc" element={<LegalPage />} />

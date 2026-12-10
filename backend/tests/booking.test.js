@@ -928,6 +928,13 @@ test('Step 7 - 12B: getBookingById resolves stored bookingCode, legacy 6-hex cod
   assert.match(code1, /^BK-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/);
   assert.match(code2, /^BK-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/);
 
+  // Existing documents hydrated without bookingCode must NOT mutate or generate a random code on read
+  const hydratedLegacy = Booking.hydrate({ _id: new mongoose.Types.ObjectId(), status: 'confirmed' });
+  assert.equal(hydratedLegacy.bookingCode, undefined);
+  const newBookingDoc = new Booking({});
+  await newBookingDoc.validate().catch(() => {});
+  assert.match(newBookingDoc.bookingCode, /^BK-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/);
+
   const customerId = new mongoose.Types.ObjectId().toString();
   const bookingId = new mongoose.Types.ObjectId().toString();
   const originalFindOne = Booking.findOne;

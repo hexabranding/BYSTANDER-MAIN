@@ -26,7 +26,6 @@ const bookingSchema = new mongoose.Schema(
       uppercase: true,
       trim: true,
       index: true,
-      default: generateBookingCode,
     },
     // Participant references
     customer: {
@@ -470,6 +469,12 @@ bookingSchema.index({ customer: 1, status: 1, createdAt: -1 });
 bookingSchema.index({ caregiverUser: 1, status: 1, startDateTime: 1 });
 bookingSchema.index({ caregiver: 1, startDateTime: 1, endDateTime: 1 });
 bookingSchema.index({ status: 1, startDateTime: 1 });
+
+bookingSchema.pre('validate', function assignBookingCodeOnCreate() {
+  if (this.isNew && !this.bookingCode) {
+    this.bookingCode = generateBookingCode();
+  }
+});
 
 export const Booking = mongoose.model('Booking', bookingSchema);
 export default Booking;

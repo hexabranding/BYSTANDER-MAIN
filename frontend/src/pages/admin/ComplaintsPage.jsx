@@ -3,7 +3,6 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import {
   ArrowLeft,
-  Check,
   CheckCircle2,
   Eye,
   FileText,
@@ -32,6 +31,7 @@ import { StatusBadge } from '@/components/common/StatusBadge'
 import { Breadcrumbs } from '@/components/common/Breadcrumbs'
 import { Modal } from '@/components/common/Modal'
 import { ConfirmationDialog } from '@/components/common/ConfirmationDialog'
+import { ComplaintStageStepper } from '@/components/common/ComplaintStageStepper'
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/common/States'
 import { Avatar } from '@/components/common/Avatar'
 import { FormField, Select, Textarea } from '@/components/forms/FormField'
@@ -39,52 +39,6 @@ import { adminService } from '@/services/adminService'
 
 const STATUS_TABS = ['All', ...COMPLAINT_STATUSES]
 const PRIORITIES = ['High', 'Medium', 'Low']
-
-function StageStepper({ status }) {
-  const current = Math.max(0, COMPLAINT_STATUSES.indexOf(status))
-  const last = COMPLAINT_STATUSES.length - 1
-
-  return (
-    <div className="relative px-1">
-      <span className="absolute left-[12.5%] right-[12.5%] top-[13px] h-0.5 bg-line" aria-hidden="true" />
-      <span
-        className="absolute left-[12.5%] top-[13px] h-0.5 bg-primary-600 transition-all duration-500"
-        style={{ width: `${(current / last) * 75}%` }}
-        aria-hidden="true"
-      />
-      <ol className="relative flex">
-        {COMPLAINT_STATUSES.map((s, i) => {
-          const done = i < current
-          const active = i === current
-          return (
-            <li key={s} className="flex w-1/4 flex-col items-center gap-2 text-center">
-              <span
-                className={cn(
-                  'grid h-7 w-7 place-items-center rounded-full border-2 bg-white text-[11px] font-bold',
-                  done
-                    ? 'border-primary-600 bg-primary-600 text-white'
-                    : active
-                      ? 'border-accent-400 text-accent-600'
-                      : 'border-line-strong text-faint',
-                )}
-              >
-                {done ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : i + 1}
-              </span>
-              <span
-                className={cn(
-                  'text-[10px] font-bold uppercase tracking-wider leading-tight',
-                  active ? 'text-primary-700' : done ? 'text-ink-soft' : 'text-faint',
-                )}
-              >
-                {s}
-              </span>
-            </li>
-          )
-        })}
-      </ol>
-    </div>
-  )
-}
 
 function ComplaintsList() {
   useDocumentTitle('Complaints')
@@ -682,7 +636,7 @@ function ComplaintDetail({ id }) {
           <Card>
             <CardHeader title="Investigation workflow" subtitle="Move the case through each stage" icon={Scale} />
             <CardBody className="space-y-5">
-              <StageStepper status={complaint.status} />
+              <ComplaintStageStepper status={complaint.status} />
               {nextStatus ? (
                 <div className="space-y-2">
                   <Button className="w-full" onClick={() => setNextStage(nextStatus)}>

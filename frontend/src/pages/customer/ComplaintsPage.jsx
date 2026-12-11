@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { Check, CheckCircle2, Eye, FileText, Lock, Paperclip, Plus, SearchX, ShieldAlert, X } from 'lucide-react'
+import { CheckCircle2, Eye, FileText, Lock, Paperclip, Plus, SearchX, ShieldAlert, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/context/AuthContext'
 import { useData } from '@/context/DataContext'
 import { useDebouncedValue, useDocumentTitle } from '@/hooks/useUi'
 import { usePagination } from '@/hooks/usePagination'
-import { cn } from '@/utils/cn'
 import { formatDate, formatTime } from '@/utils/format'
 import { COMPLAINT_STATUSES } from '@/utils/constants'
 import { PageHeader } from '@/components/common/PageHeader'
@@ -18,6 +17,7 @@ import { SearchBar } from '@/components/common/SearchBar'
 import { StatusBadge } from '@/components/common/StatusBadge'
 import { Modal } from '@/components/common/Modal'
 import { Button } from '@/components/common/Button'
+import { ComplaintStageStepper } from '@/components/common/ComplaintStageStepper'
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/common/States'
 import { FormField, Input, Select, Textarea } from '@/components/forms/FormField'
 import { complaintService } from '@/services/complaintService'
@@ -27,52 +27,6 @@ import { isMongoObjectId } from '@/services/adapters'
 const CATEGORIES = ['Misbehavior', 'Theft', 'Abuse', 'Harassment', 'Medical negligence', 'Other']
 const PRIORITIES = ['High', 'Medium', 'Low']
 const STATUS_TABS = ['All', ...COMPLAINT_STATUSES]
-
-function StatusStepper({ status }) {
-  const current = Math.max(0, COMPLAINT_STATUSES.indexOf(status))
-  const step = COMPLAINT_STATUSES.length - 1
-
-  return (
-    <div className="relative px-1">
-      <span className="absolute left-[12.5%] right-[12.5%] top-[13px] h-0.5 bg-line" aria-hidden="true" />
-      <span
-        className="absolute left-[12.5%] top-[13px] h-0.5 bg-primary-600 transition-all duration-500"
-        style={{ width: `${(current / step) * 75}%` }}
-        aria-hidden="true"
-      />
-      <ol className="relative flex">
-        {COMPLAINT_STATUSES.map((s, i) => {
-          const done = i < current
-          const active = i === current
-          return (
-            <li key={s} className="flex w-1/4 flex-col items-center gap-2 text-center">
-              <span
-                className={cn(
-                  'grid h-7 w-7 place-items-center rounded-full border-2 bg-white text-[11px] font-bold',
-                  done
-                    ? 'border-primary-600 bg-primary-600 text-white'
-                    : active
-                      ? 'border-accent-400 text-accent-600'
-                      : 'border-line-strong text-faint',
-                )}
-              >
-                {done ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : i + 1}
-              </span>
-              <span
-                className={cn(
-                  'text-[10px] font-bold uppercase tracking-wider leading-tight',
-                  active ? 'text-primary-700' : done ? 'text-ink-soft' : 'text-faint',
-                )}
-              >
-                {s}
-              </span>
-            </li>
-          )
-        })}
-      </ol>
-    </div>
-  )
-}
 
 function ComplaintDetail({ complaint }) {
   if (!complaint) return null
@@ -117,7 +71,7 @@ function ComplaintDetail({ complaint }) {
 
       <div className="rounded-card border border-line bg-slate-50/60 p-4">
         <p className="text-[10px] font-bold uppercase tracking-wider text-faint">Status progression</p>
-        <StatusStepper status={complaint.status} />
+        <ComplaintStageStepper status={complaint.status} />
       </div>
 
       {resolved && complaint.resolution ? (
